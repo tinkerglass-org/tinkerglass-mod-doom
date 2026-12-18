@@ -47,7 +47,7 @@ extern int key_prevweapon, key_nextweapon;   /* m_controls.c */
 #include "tg_hub.h"
 #include "tg_ui.h"
 #include "tgc.h"
-#include "tg_maxde_doom_contract.h"
+#include "tg_doom_contract.h"
 #include "ui_internal.h"
 
 /* 2D mode: 1920x1080 on VOP0 (5x scale -> 1600x1000). */
@@ -81,7 +81,7 @@ extern int key_prevweapon, key_nextweapon;   /* m_controls.c */
 #define U32(p, o) (*(uint32_t *)((uint8_t *)(p) + (o)))
 #define PTR(p, o) (*(void **)((uint8_t *)(p) + (o)))
 
-#define MOD_ID "maxde_doom"
+#define MOD_ID "doom"
 #define LOG_TAG "doom"
 
 int dg_look_head = 1;          /* engine: continuous yaw/pitch (any mode but Stick) */
@@ -700,7 +700,7 @@ static int hub_open(void) {
     int st;
     tg_hub_welcome w;
     if (g_hub >= 0) return 0;
-    g_hub = tg_hub_open("maxde_doom", &w, &st);
+    g_hub = tg_hub_open(MOD_ID, &w, &st);
     if (g_hub < 0) {
         tgc_log('W', "doom", "hub: %s", tg_hub_strerror(st));
         return -1;
@@ -787,14 +787,14 @@ static void save_cfg(void) {
 
 static void load_cfg(void) {
     char v[32];
-    if (tgc_cfg_get("maxde_doom", "look", v, sizeof v) >= 0) {
+    if (tgc_cfg_get(MOD_ID, "look", v, sizeof v) >= 0) {
         g_look = LOOK_HEAD;
         for (int i = 0; i < LOOK_N; i++)
             if (!strcmp(v, LOOK_NAME[i])) { g_look = i; break; }
         if (!strcmp(v, "Head+Motion")) g_look = LOOK_HEAD;   /* removed */
     }
     dg_look_head = g_look != LOOK_STICK;
-    if (tgc_cfg_get("maxde_doom", "sensitivity", v, sizeof v) >= 0) {
+    if (tgc_cfg_get(MOD_ID, "sensitivity", v, sizeof v) >= 0) {
         int n = atoi(v);
         if (n >= 1 && n <= 10) g_sens = n;
     }
@@ -829,7 +829,7 @@ static int find_iwad(char *out, size_t n) {
         "iwad.wad", "doom1.wad", "DOOM1.WAD", "freedoom1.wad", "freedoom2.wad",
         "doom.wad", "DOOM.WAD", "doom2.wad", "DOOM2.WAD", NULL
     };
-    if (!dir || !*dir) dir = "/data/vendor/tinkerglass/data/maxde_doom";
+    if (!dir || !*dir) dir = "/data/vendor/tinkerglass/data/" MOD_ID;
     for (int i = 0; names[i]; i++) {
         snprintf(out, n, "%s/%s", dir, names[i]);
         if (access(out, R_OK) == 0) return 1;
@@ -1790,7 +1790,7 @@ int main(void) {
     if (look_hub() && g_hub < 0) hub_open();
     {
         const char *data = getenv("TG_DATA_DIR");
-        if (!data || !*data) data = "/data/vendor/tinkerglass/data/maxde_doom";
+        if (!data || !*data) data = "/data/vendor/tinkerglass/data/" MOD_ID;
         tgc_mkdirs(data, 0771);
         if (chdir(data) != 0) tgc_log('W', "doom", "chdir %s: %s", data, strerror(errno));
     }
@@ -1802,7 +1802,7 @@ int main(void) {
         int argc = 9;
         snprintf(skill, sizeof skill, "%d", g_skill);
         snprintf(episode, sizeof episode, "%d", g_episode);
-        argv[0] = "maxde_doom";
+        argv[0] = MOD_ID;
         argv[1] = "-iwad";
         argv[2] = iwad;
         argv[3] = "-skill";
