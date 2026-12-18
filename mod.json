@@ -19,6 +19,13 @@
   "links": {
     "source": "https://github.com/stv0g/tinkerglass-mod-doom"
   },
+  "images": [
+    "screenshots/e1m1_start.png",
+    "screenshots/e1m1_fight.png",
+    "screenshots/main_menu.png",
+    "screenshots/in_game_menu.png",
+    "screenshots/mod_config_web_page.png"
+  ],
   "requires": {
     "core.menu": "^1.1.0",
     "core.display": "^1.1.0",
