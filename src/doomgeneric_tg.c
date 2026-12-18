@@ -54,6 +54,7 @@ float dg_pitch_deg;
 int dg_recenter;
 unsigned dg_yaw_base;
 int dg_yaw_base_valid;
+int dg_jump_req;
 
 /* How the view is aimed. Stick L/R strafes in every mode except Stick (there it turns).
  * Motion is the controller's left/right tilt via the AR cursor on ext_touch (up/down
@@ -87,7 +88,9 @@ static int g_back_in_menu;     /* the Back that opened the pause menu is still d
 static int g_use_down;
 static int64_t g_use_until;
 static int64_t g_back_at;
+static int64_t g_back_last_at;
 #define MENU_HOLD_MS 600
+#define BACK_DBL_MS 350
 #define USE_HOLD_MS 120
 #define TARGET_FRAME_US 16700 /* ~59.88 Hz, just under the 59.91 Hz display refresh */
 
@@ -573,20 +576,35 @@ static int g_ok_glass;        /* the goggles' stick click held */
 static int g_pad_back[PAD_N]; /* this device's Back held */
 
 static int g_pend_key[32], g_pend_val[32];
+static int64_t g_pend_ms[32];
+static int64_t g_ev_ms;        /* when the event raw_event() returned last happened */
 static int g_pend_h, g_pend_t;
 
-static void pend(int key, int value) {
+/* The time the kernel stamped the event, on the tgc_mono_ms() clock. Events that wait
+ * through a level's melt wipe are read in one batch, so the read time says nothing. */
+static int64_t ev_ms(const struct input_event *ev) {
+    long age = ev_age_ms(ev);
+    return tgc_mono_ms() - (age >= 1000000 ? 0 : age);
+}
+
+static void pend_at(int key, int value, int64_t ms) {
     int next = (g_pend_t + 1) % 32;
     if (next == g_pend_h) return;
     g_pend_key[g_pend_t] = key;
     g_pend_val[g_pend_t] = value;
+    g_pend_ms[g_pend_t] = ms;
     g_pend_t = next;
+}
+
+static void pend(int key, int value) {
+    pend_at(key, value, tgc_mono_ms());
 }
 
 static int pend_pop(int *key, int *value) {
     if (g_pend_h == g_pend_t) return 0;
     *key = g_pend_key[g_pend_h];
     *value = g_pend_val[g_pend_h];
+    g_ev_ms = g_pend_ms[g_pend_h];
     g_pend_h = (g_pend_h + 1) % 32;
     return 1;
 }
@@ -641,9 +659,9 @@ static void pad_let_go(int which) {
     }
 }
 
-static void pad_back(int which, int value) {
-    g_pad_back[which] = value;
-    pend(TG_UI_BACK, value);
+static void pad_back(int which, const struct input_event *ev) {
+    g_pad_back[which] = ev->value;
+    pend_at(TG_UI_BACK, ev->value, ev_ms(ev));
 }
 
 static void pad_event(int which, const struct input_event *ev) {
@@ -664,7 +682,7 @@ static void pad_event(int which, const struct input_event *ev) {
     }
     if (ev->type != EV_KEY || (ev->value != 0 && ev->value != 1)) return;
     if (which == PAD_BACK) {
-        if (ev->code == KEY_BACK) pad_back(which, ev->value);
+        if (ev->code == KEY_BACK) pad_back(which, ev);
         return;
     }
     int dir = ev->code == TG_CTRL_KEY_UP_CODE ? TG_UI_UP :
@@ -675,7 +693,7 @@ static void pad_event(int which, const struct input_event *ev) {
         g_pad_dir[dir] = ev->value;
         pend(dir, ev->value);
     } else if (ev->code == TG_CTRL_KEY_BUTTON_CODE) {
-        pad_back(which, ev->value);
+        pad_back(which, ev);
     } else if (ev->value == 1 && ev->code == TG_CTRL_KEY_DIAL_A_CODE) {
         pend(PAD_DIAL_A, 1);
     } else if (ev->value == 1 && ev->code == TG_CTRL_KEY_DIAL_B_CODE) {
@@ -753,6 +771,7 @@ static int raw_event(int timeout_ms, int *tgkey, int *value) {
                 if (stick_dir(KEYMAP[k].key) && stick_event(KEYMAP[k].key, &ev)) break;
                 *tgkey = KEYMAP[k].key;
                 *value = ev.value;
+                g_ev_ms = ev_ms(&ev);
                 return 1;
             }
         }
@@ -821,6 +840,12 @@ static void poll_game_keys(void) {
             if (value == 1) {
                 g_back_down = 1;
                 g_back_at = tgc_mono_ms();
+                if (g_back_last_at > 0 && g_ev_ms - g_back_last_at <= BACK_DBL_MS) {
+                    dg_jump_req = 1;
+                    g_back_last_at = 0;
+                } else {
+                    g_back_last_at = g_ev_ms;
+                }
             } else if (value == 0 && g_back_down) {
                 g_back_down = 0;
                 use_tap();
