@@ -25,7 +25,7 @@ From a tinkerglass checkout, clone this repository into `mods-external` and buil
 ```sh
 git clone https://github.com/stv0g/tinkerglass-mod-doom.git mods-external/doom
 ./tg dev pack --dir=mods-external/doom
-./tg dev push maxde_doom
+./tg dev push doom
 ```
 
 The archive is `out/tinkerglass-mod.zip`. `dev push` installs into RAM; reboot or run `./tg dev push --undo` to restore the previous install. The build may warn about the size budget because the WAD is included.
