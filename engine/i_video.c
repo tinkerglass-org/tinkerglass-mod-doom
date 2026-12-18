@@ -30,6 +30,7 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
 #include "m_argv.h"
 #include "d_event.h"
 #include "d_main.h"
+#include "doomstat.h"
 #include "i_video.h"
 #include "i_system.h"
 #include "z_zone.h"
@@ -38,6 +39,7 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
 #include "doomkeys.h"
 
 #include "doomgeneric.h"
+#include "dg_look.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -47,6 +49,16 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
 #include <stdarg.h>
 
 #include <sys/types.h>
+
+extern int viewheight;
+extern int DG_DrawStereoIndexed(const unsigned char *left, const unsigned char *right);
+extern int DG_DrawMonoIndexed(const unsigned char *idx);
+
+unsigned char dg_left_video_buf[SCREENWIDTH * SCREENHEIGHT];
+unsigned char dg_pal_y[256];
+unsigned char dg_pal_u[256];
+unsigned char dg_pal_v[256];
+unsigned int dg_pal_bgra[256];
 
 //#define CMAP256
 
@@ -314,28 +326,19 @@ void I_UpdateNoBlit (void)
 {
 }
 
-//
-// I_FinishUpdate
-//
-
-void I_FinishUpdate (void)
+static void convert_video_buffer (unsigned char *src_buf, pixel_t *dst_buf)
 {
     int y;
     int x_offset, y_offset, x_offset_end;
     unsigned char *line_in, *line_out;
 
-    /* Offsets in case FB is bigger than DOOM */
-    /* 600 = s_Fb heigt, 200 screenheight */
-    /* 600 = s_Fb heigt, 200 screenheight */
-    /* 2048 =s_Fb width, 320 screenwidth */
     y_offset     = (((s_Fb.yres - (SCREENHEIGHT * fb_scaling)) * s_Fb.bits_per_pixel/8)) / 2;
-    x_offset     = (((s_Fb.xres - (SCREENWIDTH  * fb_scaling)) * s_Fb.bits_per_pixel/8)) / 2; // XXX: siglent FB hack: /4 instead of /2, since it seems to handle the resolution in a funny way
-    //x_offset     = 0;
+    x_offset     = (((s_Fb.xres - (SCREENWIDTH  * fb_scaling)) * s_Fb.bits_per_pixel/8)) / 2;
     x_offset_end = ((s_Fb.xres - (SCREENWIDTH  * fb_scaling)) * s_Fb.bits_per_pixel/8) - x_offset;
+    (void)y_offset;
 
-    /* DRAW SCREEN */
-    line_in  = (unsigned char *) I_VideoBuffer;
-    line_out = (unsigned char *) DG_ScreenBuffer;
+    line_in  = src_buf;
+    line_out = (unsigned char *) dst_buf;
 
     y = SCREENHEIGHT;
 
@@ -346,7 +349,7 @@ void I_FinishUpdate (void)
             line_out += x_offset;
 #ifdef CMAP256
             if (fb_scaling == 1) {
-                memcpy(line_out, line_in, SCREENWIDTH); /* fb_width is bigger than Doom SCREENWIDTH... */
+                memcpy(line_out, line_in, SCREENWIDTH);
             } else {
                 int j;
 
@@ -358,15 +361,39 @@ void I_FinishUpdate (void)
                 }
             }
 #else
-            //cmap_to_rgb565((void*)line_out, (void*)line_in, SCREENWIDTH);
             cmap_to_fb((void*)line_out, (void*)line_in, SCREENWIDTH);
 #endif
             line_out += (SCREENWIDTH * fb_scaling * (s_Fb.bits_per_pixel/8)) + x_offset_end;
         }
         line_in += SCREENWIDTH;
     }
+}
 
-	DG_DrawFrame();
+//
+// I_FinishUpdate
+//
+
+void I_FinishUpdate (void)
+{
+    dg_sbar_visible = (viewheight < SCREENHEIGHT);
+
+    /* Built-in Doom pause patch / menu overlays are drawn after the left-eye
+     * snapshot; present a mono composite to both eyes while they are active. */
+    if (menuactive || paused)
+        dg_have_stereo_left = 0;
+
+    if (dg_stereo_enabled && dg_have_stereo_left)
+    {
+        dg_have_stereo_left = 0;
+        if (DG_DrawStereoIndexed(dg_left_video_buf, (const unsigned char *) I_VideoBuffer))
+            return;
+    }
+
+    if (dg_stereo_enabled && DG_DrawMonoIndexed((const unsigned char *) I_VideoBuffer))
+        return;
+
+    convert_video_buffer((unsigned char *) I_VideoBuffer, DG_ScreenBuffer);
+    DG_DrawFrame();
 }
 
 //
@@ -388,28 +415,22 @@ void I_ReadScreen (byte* scr)
 void I_SetPalette (byte* palette)
 {
 	int i;
-	//col_t* c;
-
-	//for (i = 0; i < 256; i++)
-	//{
-	//	c = (col_t*)palette;
-
-	//	rgb565_palette[i] = GFX_RGB565(gammatable[usegamma][c->r],
-	//								   gammatable[usegamma][c->g],
-	//								   gammatable[usegamma][c->b]);
-
-	//	palette += 3;
-	//}
-    
 
     /* performance boost:
      * map to the right pixel format over here! */
 
     for (i=0; i<256; ++i ) {
+        int r = gammatable[usegamma][*palette++];
+        int g = gammatable[usegamma][*palette++];
+        int b = gammatable[usegamma][*palette++];
         colors[i].a = 0;
-        colors[i].r = gammatable[usegamma][*palette++];
-        colors[i].g = gammatable[usegamma][*palette++];
-        colors[i].b = gammatable[usegamma][*palette++];
+        colors[i].r = r;
+        colors[i].g = g;
+        colors[i].b = b;
+        dg_pal_y[i] = (unsigned char)(16 + ((47 * r + 157 * g + 16 * b + 128) >> 8));
+        dg_pal_u[i] = (unsigned char)(128 + ((-26 * r - 87 * g + 112 * b + 128) >> 8));
+        dg_pal_v[i] = (unsigned char)(128 + ((112 * r - 102 * g - 10 * b + 128) >> 8));
+        dg_pal_bgra[i] = 0xFF000000u | ((unsigned)r << 16) | ((unsigned)g << 8) | (unsigned)b;
     }
 
 #ifdef CMAP256
