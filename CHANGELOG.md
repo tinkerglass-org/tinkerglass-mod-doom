@@ -2,6 +2,14 @@
 
 Changes from 0.8.0 on. The mod id stays `maxde_doom`.
 
+## Unreleased
+
+### Changed
+
+- The view renders at 60 Hz while the game logic stays at 35 Hz, so head pitch follows the head between tics.
+- The use tap lasts 120 ms, so a 60 Hz read cannot miss it.
+- The mod no longer scans the input devices during play, which removes periodic hitches.
+
 ## 0.9.0 — 2026-12-11
 
 ### Fixed

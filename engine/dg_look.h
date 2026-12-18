@@ -15,4 +15,7 @@ extern int dg_recenter;
 extern unsigned dg_yaw_base;
 extern int dg_yaw_base_valid;
 
+/* Reads the head, controller and buttons. Called every 60 Hz frame, between 35 Hz tics. */
+void DG_PollHeadLook(void);
+
 #endif
