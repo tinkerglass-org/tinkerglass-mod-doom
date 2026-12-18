@@ -32,6 +32,7 @@
 #include "w_wad.h"
 
 #include "r_local.h"
+#include "dg_look.h"
 
 #include "doomstat.h"
 
@@ -666,6 +667,14 @@ void R_DrawPSprite (pspdef_t* psp)
     
     // calculate edges of the shape
     tx = psp->sx-160*FRACUNIT;
+
+    /* Stereoscopic weapon convergence (~40 map units / ~1.35 m depth):
+     * at 90 deg FOV (f=160), shift = -eye * (160 * half_ipd / 40) = -eye * (half_ipd * 4). */
+    if (dg_stereo_enabled && dg_stereo_eye != 0 && dg_stereo_ipd > 0)
+    {
+	fixed_t half_ipd = (dg_stereo_ipd * FRACUNIT) / 4;
+	tx -= dg_stereo_eye * (half_ipd * 4);
+    }
 	
     tx -= spriteoffset[lump];	
     x1 = (centerxfrac + FixedMul (tx,pspritescale) ) >>FRACBITS;

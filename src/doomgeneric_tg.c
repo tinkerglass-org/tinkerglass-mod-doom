@@ -56,6 +56,14 @@ unsigned dg_yaw_base;
 int dg_yaw_base_valid;
 int dg_jump_req;
 
+/* Stereo state read by the engine. The renderer is added with the VOP0/VOP1 output. */
+int dg_stereo_enabled;
+int dg_stereo_eye;
+int dg_stereo_ipd = 4;
+int dg_stereo_swap_eyes;
+int dg_have_stereo_left;
+int dg_sbar_visible = 1;
+
 /* How the view is aimed. Stick L/R strafes in every mode except Stick (there it turns).
  * Motion is the controller's left/right tilt via the AR cursor on ext_touch (up/down
  * ignored). The cursor jitters when held still, so Motion uses a dead zone and a
@@ -1021,6 +1029,13 @@ void DG_Init(void) {}
 void DG_JumpGate(void) {
     g_jump_gate_ms = tgc_mono_ms();
     g_back_last_at = 0;
+}
+
+int DG_DrawMonoIndexed(const unsigned char *idx) { (void)idx; return 0; }
+int DG_DrawStereoIndexed(const unsigned char *left, const unsigned char *right) {
+    (void)left;
+    (void)right;
+    return 0;
 }
 
 void DG_PollHeadLook(void) {
