@@ -22,6 +22,7 @@
 #include "i_video.h"
 #include "v_video.h"
 #include "m_random.h"
+#include "dg_look.h"
 
 #include "doomtype.h"
 
@@ -246,6 +247,8 @@ wipe_EndScreen
   int	width,
   int	height )
 {
+    /* Invalidate any pending stereo left-eye buffer so melt frames go to both eyes mono. */
+    dg_have_stereo_left = 0;
     wipe_scr_end = Z_Malloc(SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);
     I_ReadScreen(wipe_scr_end);
     V_DrawBlock(x, y, width, height, wipe_scr_start); // restore start scr.
@@ -291,4 +294,3 @@ wipe_ScreenWipe
 
     return !go;
 }
-
