@@ -8,7 +8,7 @@
   "name": "Doom",
   "version": "0.9.2",
   "summary": "Doom on the goggles. Aim with your head or an RC Motion 3. Shareware episode included.",
-  "description": "Runs on the goggles, not on a PC. Doom draws 320×200, scaled five times into the middle of the video plane, and DJI's interface stays hidden. Aim with your head, the Motion 3 tilt, or the stick. The stick walks and strafes (or turns in Stick mode). Pressing the stick or the Motion 3 trigger fires. A tap on Back opens doors, a double tap jumps, and holding Back pauses. Knee-Deep in the Dead is included. No sound. The Full WAD field on this card takes a doom.wad you own and replaces the shareware.",
+  "description": "Runs on the goggles, not on a PC. Doom draws 320×200, scaled five times into the middle of the video plane (or in stereoscopic 3D across both eyes, if you turn Stereo 3D on), and DJI's interface stays hidden. Aim with your head, the Motion 3 tilt, or the stick. The stick walks and strafes (or turns in Stick mode). Pressing the stick or the Motion 3 trigger fires. A tap on Back opens doors, a double tap jumps, and holding Back pauses. Knee-Deep in the Dead is included. No sound. The Full WAD field on this card takes a doom.wad you own and replaces the shareware.",
   "authors": [
     {
       "name": "MaxDeavy",
@@ -27,6 +27,7 @@
   "default": true,
   "capabilities": [
     "fullscreen on the video plane",
+    "stereoscopic 3d",
     "reads the buttons",
     "head tracking"
   ],
@@ -101,6 +102,38 @@
       "max": 10,
       "step": 1,
       "live": true
+    },
+    "stereo": {
+      "type": "enum",
+      "label": "Stereo 3D",
+      "default": "Off",
+      "options": [
+        "Off",
+        "On"
+      ],
+      "live": true,
+      "help": "Experimental. Render stereoscopic 3D across VOP0 (left eye) and VOP1 (right eye) using 3D display timing. Off draws the usual 2D picture."
+    },
+    "ipd": {
+      "type": "int",
+      "label": "Eye Separation",
+      "default": 4,
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "live": true,
+      "help": "Distance between the two eyes in Stereo 3D. 4 is about 68 mm."
+    },
+    "swap_eyes": {
+      "type": "enum",
+      "label": "Eye Order",
+      "default": "Normal",
+      "options": [
+        "Normal",
+        "Swapped"
+      ],
+      "live": true,
+      "help": "Swap the left and right eye if the depth looks inverted."
     }
   },
   "data": {

@@ -5,6 +5,7 @@ Doom for the DJI Goggles 3. The game runs on the goggles themselves, with no PC 
 - You aim by turning your head, by tilting an RC Motion 3, or with the stick.
 - An RC Motion 3 can move, fire, turn and change weapons (drone not required).
 - The shareware episode, Knee-Deep in the Dead, is included. If you own the full game, you can use your own WAD.
+- Stereo 3D is an option (off by default): each eye gets its own view, with adjustable eye separation.
 - There is no sound.
 
 Version 0.9.0 was tested on Goggles 3 with firmware `01.00.1600`; this standalone packaging has not yet been validated on hardware. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
@@ -75,7 +76,11 @@ The title screen and the pause menu set **Controls**, **Sensitivity** (1–10), 
 
 The view can drift sideways over time. **Recenter** in the pause menu makes the direction you are facing (and the Motion 3 aim, if used) the new straight ahead.
 
-In the menus, the stick or the Motion 3 joystick and dial select and change values. Pressing the stick or the trigger confirms. Back goes back. The pause menu has Continue, Recenter, Controls, Sensitivity and Quit.
+In the menus, the stick or the Motion 3 joystick and dial select and change values. Pressing the stick or the trigger confirms. Back goes back. The pause menu has Continue, Recenter, Controls, Sensitivity, Stereo 3D, Eye Separation, Eye Order and Quit.
+
+## Stereo 3D
+
+Experimental, and off by default. **Stereo 3D** switches the goggles to their 3D display timing and draws one view per eye at 1280×720, scaled three times. **Eye Separation** sets the distance between the two cameras (4 is about 68 mm). **Eye Order** swaps the eyes if the depth looks inverted. All three are in the pause menu and on the Doom card in the tinkerglass app, and take effect at once. If the 3D output cannot be set up, the menu shows *Unavailable* and the game stays in 2D.
 
 **Do not double-tap the goggles while Doom is open.** The double-tap opens DJI's camera view, which takes over the screen Doom draws on. The picture stays broken until you restart the goggles.
 
