@@ -4,6 +4,10 @@ Changes from 0.8.0 on. The mod id stays `maxde_doom`.
 
 ## Unreleased
 
+### Added
+
+- A double tap on Back jumps. A queued jump is dropped while dead or right after a teleport.
+
 ### Changed
 
 - The view renders at 60 Hz while the game logic stays at 35 Hz, so head pitch follows the head between tics.

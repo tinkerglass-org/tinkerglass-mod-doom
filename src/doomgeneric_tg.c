@@ -54,6 +54,7 @@ float dg_pitch_deg;
 int dg_recenter;
 unsigned dg_yaw_base;
 int dg_yaw_base_valid;
+int dg_jump_req;
 
 /* How the view is aimed. Stick L/R strafes in every mode except Stick (there it turns).
  * Motion is the controller's left/right tilt via the AR cursor on ext_touch (up/down
@@ -87,7 +88,9 @@ static int g_back_in_menu;     /* the Back that opened the pause menu is still d
 static int g_use_down;
 static int64_t g_use_until;
 static int64_t g_back_at;
+static int64_t g_back_last_at;
 #define MENU_HOLD_MS 600
+#define BACK_DBL_MS 350
 #define USE_HOLD_MS 120
 #define TARGET_FRAME_US 16700 /* ~59.88 Hz, just under the 59.91 Hz display refresh */
 
@@ -819,8 +822,15 @@ static void poll_game_keys(void) {
     while (raw_event(0, &key, &value)) {
         if (key == TG_UI_BACK) {           /* a tap uses, a hold pauses */
             if (value == 1) {
+                int64_t now = tgc_mono_ms();
                 g_back_down = 1;
-                g_back_at = tgc_mono_ms();
+                g_back_at = now;
+                if (g_back_last_at > 0 && now - g_back_last_at <= BACK_DBL_MS) {
+                    dg_jump_req = 1;
+                    g_back_last_at = 0;
+                } else {
+                    g_back_last_at = now;
+                }
             } else if (value == 0 && g_back_down) {
                 g_back_down = 0;
                 use_tap();

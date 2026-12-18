@@ -27,6 +27,7 @@
 #include "p_local.h"
 
 #include "doomstat.h"
+#include "dg_look.h"
 
 
 
@@ -149,6 +150,16 @@ void P_MovePlayer (player_t* player)
     // Do not let the player control movement
     //  if not onground.
     onground = (player->mo->z <= player->mo->floorz);
+
+    if (dg_jump_req)
+    {
+	dg_jump_req = 0;
+	if (onground)
+	{
+	    player->mo->momz = 8 * FRACUNIT;
+	    onground = false;
+	}
+    }
 	
     if (cmd->forwardmove && onground)
 	P_Thrust (player, player->mo->angle, cmd->forwardmove*2048);
@@ -250,6 +261,7 @@ void P_PlayerThink (player_t* player)
 	
     if (player->playerstate == PST_DEAD)
     {
+	dg_jump_req = 0;
 	P_DeathThink (player);
 	return;
     }
@@ -258,7 +270,10 @@ void P_PlayerThink (player_t* player)
     // Reactiontime is used to prevent movement
     //  for a bit after a teleport.
     if (player->mo->reactiontime)
+    {
+	dg_jump_req = 0;
 	player->mo->reactiontime--;
+    }
     else
 	P_MovePlayer (player);
     
@@ -375,5 +390,3 @@ void P_PlayerThink (player_t* player)
     else
 	player->fixedcolormap = 0;
 }
-
-
