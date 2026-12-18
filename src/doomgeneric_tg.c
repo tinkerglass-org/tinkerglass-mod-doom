@@ -566,6 +566,7 @@ static const char *const PAD_NAME[PAD_N] = { "wheel_keys", "ext_touch", "ext_key
 static int g_pad_fd[PAD_N] = { -1, -1, -1 };
 static int g_pad_off;         /* the device names cannot be read: no controller */
 static int64_t g_pad_scan_at;
+static int g_pad_lost;        /* a controller device went away: look for it again during play */
 static int g_pad_dir[8];      /* joystick directions held, by TG_UI_* */
 static int g_pad_fire;        /* trigger held */
 static int g_ok_glass;        /* the goggles' stick click held */
@@ -595,6 +596,7 @@ static void pad_scan(void) {
     int64_t now = tgc_mono_ms();
     int missing = 0;
     for (int j = 0; j < PAD_N; j++) missing += g_pad_fd[j] < 0;
+    if (!missing) g_pad_lost = 0;
     if (g_pad_off || !missing || now < g_pad_scan_at) return;
     g_pad_scan_at = now + PAD_SCAN_MS;
     for (int i = 0; i < 16; i++) {
@@ -692,6 +694,7 @@ static void pad_read(int which) {
             tgc_log('I', "doom", "controller: %s gone", PAD_NAME[which]);
             close(g_pad_fd[which]);
             g_pad_fd[which] = -1;
+            g_pad_lost = 1;
             pad_let_go(which);
             return;
         }
@@ -711,8 +714,9 @@ static int raw_event(int timeout_ms, int *tgkey, int *value) {
     if (!g_ui || g_ui->key_fd[0] < 0) return 0;
     for (;;) {
         if (pend_pop(tgkey, value)) return 1;
-        /* Scanning /dev/input/event* every few seconds hitches the 60 Hz loop; only menus need it. */
-        if (timeout_ms > 0) pad_scan();
+        /* Scanning /dev/input/event* every few seconds hitches the 60 Hz loop, so play only
+         * rescans for a controller it has lost. */
+        if (timeout_ms > 0 || g_pad_lost) pad_scan();
         int wait = 0;
         if (timeout_ms > 0) {
             int64_t left = end - tgc_mono_ms();
@@ -781,13 +785,16 @@ static void set_held(int slot, unsigned char doom, int down) {
 }
 
 /* Doom samples use once per 35 Hz tic, and the keys are read at 60 Hz. The
- * release waits USE_HOLD_MS so one tic always sees BT_USE. */
+ * release waits USE_HOLD_MS after Doom has taken the press (g_use_until stays 0
+ * until DG_GetKey() hands it over), so one tic always sees BT_USE. */
 static void use_tap(void) {
     if (!g_use_down) {
         g_use_down = 1;
+        g_use_until = 0;
         enqueue(1, DOOM_USE);
+    } else if (g_use_until) {
+        g_use_until = tgc_mono_ms() + USE_HOLD_MS;
     }
-    g_use_until = tgc_mono_ms() + USE_HOLD_MS;
 }
 
 /* Doom changes weapon on the press alone, so the release can follow at once. */
@@ -836,7 +843,7 @@ static void poll_game_keys(void) {
     }
     stick_apply();
     set_held(TG_UI_OK, DOOM_FIRE, g_ok_glass || g_pad_fire);
-    if (g_use_down && tgc_mono_ms() >= g_use_until) {
+    if (g_use_down && g_use_until && tgc_mono_ms() >= g_use_until) {
         g_use_down = 0;
         enqueue(0, DOOM_USE);
     }
@@ -1023,6 +1030,7 @@ int DG_GetKey(int *pressed, unsigned char *key) {
     }
     *pressed = g_q_down[g_qh];
     *key = g_q_key[g_qh];
+    if (*pressed && *key == DOOM_USE) g_use_until = tgc_mono_ms() + USE_HOLD_MS;
     g_qh = (g_qh + 1) % 64;
     return 1;
 }
