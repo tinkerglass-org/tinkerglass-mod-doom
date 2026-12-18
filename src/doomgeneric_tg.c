@@ -85,8 +85,11 @@ static int g_m_filt;
 static int g_back_down;
 static int g_back_in_menu;     /* the Back that opened the pause menu is still down */
 static int g_use_down;
+static int64_t g_use_until;
 static int64_t g_back_at;
 #define MENU_HOLD_MS 600
+#define USE_HOLD_MS 120
+#define TARGET_FRAME_US 16700 /* ~59.88 Hz, just under the 59.91 Hz display refresh */
 
 static unsigned char g_q_key[64];
 static unsigned char g_q_down[64];
@@ -563,6 +566,7 @@ static const char *const PAD_NAME[PAD_N] = { "wheel_keys", "ext_touch", "ext_key
 static int g_pad_fd[PAD_N] = { -1, -1, -1 };
 static int g_pad_off;         /* the device names cannot be read: no controller */
 static int64_t g_pad_scan_at;
+static int g_pad_lost;        /* a controller device went away: look for it again during play */
 static int g_pad_dir[8];      /* joystick directions held, by TG_UI_* */
 static int g_pad_fire;        /* trigger held */
 static int g_ok_glass;        /* the goggles' stick click held */
@@ -592,6 +596,7 @@ static void pad_scan(void) {
     int64_t now = tgc_mono_ms();
     int missing = 0;
     for (int j = 0; j < PAD_N; j++) missing += g_pad_fd[j] < 0;
+    if (!missing) g_pad_lost = 0;
     if (g_pad_off || !missing || now < g_pad_scan_at) return;
     g_pad_scan_at = now + PAD_SCAN_MS;
     for (int i = 0; i < 16; i++) {
@@ -689,6 +694,7 @@ static void pad_read(int which) {
             tgc_log('I', "doom", "controller: %s gone", PAD_NAME[which]);
             close(g_pad_fd[which]);
             g_pad_fd[which] = -1;
+            g_pad_lost = 1;
             pad_let_go(which);
             return;
         }
@@ -708,7 +714,9 @@ static int raw_event(int timeout_ms, int *tgkey, int *value) {
     if (!g_ui || g_ui->key_fd[0] < 0) return 0;
     for (;;) {
         if (pend_pop(tgkey, value)) return 1;
-        pad_scan();
+        /* Scanning /dev/input/event* every few seconds hitches the 60 Hz loop, so play only
+         * rescans for a controller it has lost. */
+        if (timeout_ms > 0 || g_pad_lost) pad_scan();
         int wait = 0;
         if (timeout_ms > 0) {
             int64_t left = end - tgc_mono_ms();
@@ -776,12 +784,17 @@ static void set_held(int slot, unsigned char doom, int down) {
     }
 }
 
-/* Doom samples use once per tic. A press and release in the same read never
- * sets BT_USE, so the release waits until the next read. */
+/* Doom samples use once per 35 Hz tic, and the keys are read at 60 Hz. The
+ * release waits USE_HOLD_MS after Doom has taken the press (g_use_until stays 0
+ * until DG_GetKey() hands it over), so one tic always sees BT_USE. */
 static void use_tap(void) {
-    if (g_use_down) return;
-    enqueue(1, DOOM_USE);
-    g_use_down = 1;
+    if (!g_use_down) {
+        g_use_down = 1;
+        g_use_until = 0;
+        enqueue(1, DOOM_USE);
+    } else if (g_use_until) {
+        g_use_until = tgc_mono_ms() + USE_HOLD_MS;
+    }
 }
 
 /* Doom changes weapon on the press alone, so the release can follow at once. */
@@ -803,10 +816,6 @@ static void stick_apply(void) {
 
 static void poll_game_keys(void) {
     int key, value;
-    if (g_use_down) {
-        enqueue(0, DOOM_USE);
-        g_use_down = 0;
-    }
     while (raw_event(0, &key, &value)) {
         if (key == TG_UI_BACK) {           /* a tap uses, a hold pauses */
             if (value == 1) {
@@ -834,6 +843,10 @@ static void poll_game_keys(void) {
     }
     stick_apply();
     set_held(TG_UI_OK, DOOM_FIRE, g_ok_glass || g_pad_fire);
+    if (g_use_down && g_use_until && tgc_mono_ms() >= g_use_until) {
+        g_use_down = 0;
+        enqueue(0, DOOM_USE);
+    }
     if (g_back_down && tgc_mono_ms() - g_back_at >= MENU_HOLD_MS) {
         g_back_down = 0;
         g_back_in_menu = 1;
@@ -977,6 +990,13 @@ static void blit_frame(void) {
 
 void DG_Init(void) {}
 
+void DG_PollHeadLook(void) {
+    if (look_hub()) hub_poll();
+    if (g_pad_fd[PAD_TOUCH] >= 0) pad_read(PAD_TOUCH);
+    look_compose();
+    poll_game_keys();
+}
+
 void DG_DrawFrame(void) {
     if (!g_ui) return;
     blit_frame();
@@ -985,6 +1005,12 @@ void DG_DrawFrame(void) {
 }
 
 void DG_SleepMs(uint32_t ms) { usleep(ms * 1000); }
+
+static int64_t mono_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
 
 uint32_t DG_GetTicksMs(void) {
     struct timespec t;
@@ -996,11 +1022,7 @@ int DG_GetKey(int *pressed, unsigned char *key) {
     static int batch;
     if (!batch) {
         batch = 1;
-        if (look_hub()) hub_poll();
-        /* drain the pointer so look_compose / the trigger see the latest events */
-        if (g_pad_fd[PAD_TOUCH] >= 0) pad_read(PAD_TOUCH);
-        look_compose();
-        poll_game_keys();
+        DG_PollHeadLook();
     }
     if (g_qh == g_qt) {
         batch = 0;
@@ -1008,6 +1030,7 @@ int DG_GetKey(int *pressed, unsigned char *key) {
     }
     *pressed = g_q_down[g_qh];
     *key = g_q_key[g_qh];
+    if (*pressed && *key == DOOM_USE) g_use_until = tgc_mono_ms() + USE_HOLD_MS;
     g_qh = (g_qh + 1) % 64;
     return 1;
 }
@@ -1073,12 +1096,21 @@ int main(void) {
         key_prevweapon = DOOM_PREV_WEAPON;
         key_nextweapon = DOOM_NEXT_WEAPON;
     }
+    int64_t next_frame = mono_us();
     while (!g_quit) {
         if (g_pause) {
             g_pause = 0;
             if (!run_menu(1, 1)) g_quit = 1;
+            next_frame = mono_us();
         }
-        if (!g_quit) doomgeneric_Tick();
+        if (!g_quit) {
+            DG_PollHeadLook();
+            doomgeneric_Tick();
+            next_frame += TARGET_FRAME_US;
+            int64_t now = mono_us();
+            if (next_frame > now) usleep((useconds_t)(next_frame - now));
+            else if (now - next_frame > TARGET_FRAME_US * 4) next_frame = now;
+        }
     }
     hub_close();
     tg_ui_close(g_ui);

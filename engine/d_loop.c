@@ -734,6 +734,13 @@ void TryRunTics (void)
 
     availabletics = lowtic - gametic/ticdup;
 
+    // Decoupled rendering: if no 35 Hz game tic is due yet, return immediately
+    // so D_Display() can render the next 60 Hz frame with live IMU head-look.
+    if (!singletics && !net_client_connected && PlayersInGame() && availabletics <= 0)
+    {
+        return;
+    }
+
     // decide how many tics to run
 
     if (new_sync)
