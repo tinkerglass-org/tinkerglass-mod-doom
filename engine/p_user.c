@@ -154,7 +154,7 @@ void P_MovePlayer (player_t* player)
     if (dg_jump_req)
     {
 	dg_jump_req = 0;
-	if (onground)
+	if (onground && !demoplayback)
 	{
 	    player->mo->momz = 8 * FRACUNIT;
 	    onground = false;
