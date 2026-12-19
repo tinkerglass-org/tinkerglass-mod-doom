@@ -839,39 +839,10 @@ static void set_look(int mode) {
     }
 }
 
-enum { CFG_LOOK = 1, CFG_SENS = 2, CFG_STEREO = 4, CFG_IPD = 8, CFG_SWAP = 16 };
-
-/* Writes only the keys this process changed, so the app card's edits to the others stay. */
-/* Moves *v by dir within lo..hi; 1 if it changed. */
-static int step_int(int *v, int dir, int lo, int hi) {
-    int n = *v + dir;
-    if (n < lo) n = lo;
-    if (n > hi) n = hi;
-    if (n == *v) return 0;
-    *v = n;
-    return 1;
-}
-
-static void save_cfg(unsigned which) {
-    char sens[8], ipd[8];
-    const char *keys[5], *vals[5];
-    int n = 0;
-    snprintf(sens, sizeof sens, "%d", g_sens);
-    snprintf(ipd, sizeof ipd, "%d", dg_stereo_ipd);
-    if (which & CFG_LOOK) { keys[n] = "look"; vals[n++] = LOOK_NAME[g_look]; }
-    if (which & CFG_SENS) { keys[n] = "sensitivity"; vals[n++] = sens; }
-    if (which & CFG_STEREO) { keys[n] = "stereo"; vals[n++] = dg_stereo_enabled ? "On" : "Off"; }
-    if (which & CFG_IPD) { keys[n] = "ipd"; vals[n++] = ipd; }
-    if (which & CFG_SWAP) { keys[n] = "swap_eyes"; vals[n++] = dg_stereo_swap_eyes ? "Swapped" : "Normal"; }
-    if (!n) return;
-    int r = tgc_cfg_set(MOD_ID, n, keys, vals, NULL, NULL, 0);
-    if (r < 0) tgc_log('W', LOG_TAG, "cfg save failed (%d)", r);
-}
-
 static int64_t g_cfg_poll_at;
 static int g_stereo_rejected = -1;   /* a stereo value the app asked for and could not be applied */
 
-/* The app card writes the options to the config file; take the stereo ones over while
+/* core.settings writes the options to the config file; take the live ones over while
  * running. Call it between frames. 1 if something changed. */
 static int cfg_poll(void) {
     int64_t now = tgc_mono_ms();
@@ -879,6 +850,23 @@ static int cfg_poll(void) {
     int changed = 0;
     if (now < g_cfg_poll_at) return 0;
     g_cfg_poll_at = now + 500;
+    if (tgc_cfg_get(MOD_ID, "look", v, sizeof v) >= 0) {
+        int want = g_look;
+        for (int i = 0; i < LOOK_N; i++)
+            if (!strcmp(v, LOOK_NAME[i])) { want = i; break; }
+        if (want != g_look) {
+            set_look(want);
+            changed = 1;
+        }
+    }
+    if (tgc_cfg_get(MOD_ID, "sensitivity", v, sizeof v) >= 0) {
+        int n = atoi(v);
+        if (n >= 1 && n <= 10 && n != g_sens) {
+            g_sens = n;
+            look_compose();
+            changed = 1;
+        }
+    }
     if (tgc_cfg_get(MOD_ID, "swap_eyes", v, sizeof v) >= 0) {
         int want = strcmp(v, "Swapped") == 0;
         if (want != dg_stereo_swap_eyes) {
@@ -1550,7 +1538,7 @@ static int draw_menu(const char *title, const char *subtitle, const tg_ui_item *
     const tg_ui_screen screen = { .tabs = &tab, .ntabs = 1, .tab = 0, .focus = 1,
                                   .head = { .title = title, .status = subtitle },
                                   .items = items, .n = n, .sel = sel,
-                                  .hint = "LEFT/RIGHT  change" };
+                                  .hint = n > 3 ? "LEFT/RIGHT  change" : NULL };
     tg_ui_pane(g_ui, &screen);
     int ok = present_mono();
     answer_snap();
@@ -1559,10 +1547,10 @@ static int draw_menu(const char *title, const char *subtitle, const tg_ui_item *
 
 /* 1 = start or resume, 0 = leave the app. `pause_menu` is the in-game one. */
 static int run_menu(int pause_menu, int have_iwad) {
-    static char sens_txt[8], ep_txt[4], skill_txt[24], look_txt[16], stereo_txt[8], ipd_txt[8], swap_txt[12];
+    static char ep_txt[4], skill_txt[24];
     int sel = 0;
     int dirty = 1;
-    const int n = pause_menu ? 8 : 9;
+    const int n = pause_menu ? 3 : 4;
     if (!pause_menu && tgc_mono_ms() - g_ui->opened_ms < 400) {
         draw_menu("Doom", "One moment", NULL, 0, 0);
         while (tgc_mono_ms() - g_ui->opened_ms < 400 && !g_quit) usleep(20000);
@@ -1571,34 +1559,19 @@ static int run_menu(int pause_menu, int have_iwad) {
     }
     for (;;) {
         if (g_quit) return 0;
-        snprintf(sens_txt, sizeof sens_txt, "%d", g_sens);
         snprintf(ep_txt, sizeof ep_txt, "%d", g_episode);
         snprintf(skill_txt, sizeof skill_txt, "%s", SKILL[g_skill - 1]);
-        snprintf(look_txt, sizeof look_txt, "%s", LOOK_NAME[g_look]);
-        snprintf(stereo_txt, sizeof stereo_txt, "%s", dg_stereo_enabled ? "On" : "Off");
-        snprintf(ipd_txt, sizeof ipd_txt, "%d", dg_stereo_ipd);
-        snprintf(swap_txt, sizeof swap_txt, "%s", dg_stereo_swap_eyes ? "Swapped" : "Normal");
-        tg_ui_item items[9];
+        tg_ui_item items[4];
         memset(items, 0, sizeof items);
         if (pause_menu) {
             items[0] = (tg_ui_item){ "Continue", NULL, NULL, TG_ITEM_ACTION };
             items[1] = (tg_ui_item){ "Recenter", "Zero the view here", NULL, TG_ITEM_ACTION };
-            items[2] = (tg_ui_item){ "Controls", NULL, look_txt, TG_ITEM_CHOICE };
-            items[3] = (tg_ui_item){ "Sensitivity", NULL, sens_txt, TG_ITEM_SLIDER, g_sens, 1, 10 };
-            items[4] = (tg_ui_item){ "Stereo 3D", (g_st.failed || g_st.timing_failed) ? "Unavailable" : NULL, stereo_txt, TG_ITEM_CHOICE };
-            items[5] = (tg_ui_item){ "Eye Separation", NULL, ipd_txt, TG_ITEM_SLIDER, dg_stereo_ipd, 1, 10 };
-            items[6] = (tg_ui_item){ "Eye Order", NULL, swap_txt, TG_ITEM_CHOICE };
-            items[7] = (tg_ui_item){ "Quit", NULL, NULL, TG_ITEM_ACTION };
+            items[2] = (tg_ui_item){ "Quit", NULL, NULL, TG_ITEM_ACTION };
         } else {
             items[0] = (tg_ui_item){ "Play", have_iwad ? NULL : "No IWAD", NULL, TG_ITEM_ACTION };
             items[1] = (tg_ui_item){ "Episode", NULL, ep_txt, TG_ITEM_CHOICE };
             items[2] = (tg_ui_item){ "Skill", NULL, skill_txt, TG_ITEM_CHOICE };
-            items[3] = (tg_ui_item){ "Controls", NULL, look_txt, TG_ITEM_CHOICE };
-            items[4] = (tg_ui_item){ "Sensitivity", NULL, sens_txt, TG_ITEM_SLIDER, g_sens, 1, 10 };
-            items[5] = (tg_ui_item){ "Stereo 3D", (g_st.failed || g_st.timing_failed) ? "Unavailable" : NULL, stereo_txt, TG_ITEM_CHOICE };
-            items[6] = (tg_ui_item){ "Eye Separation", NULL, ipd_txt, TG_ITEM_SLIDER, dg_stereo_ipd, 1, 10 };
-            items[7] = (tg_ui_item){ "Eye Order", NULL, swap_txt, TG_ITEM_CHOICE };
-            items[8] = (tg_ui_item){ "Quit", NULL, NULL, TG_ITEM_ACTION };
+            items[3] = (tg_ui_item){ "Quit", NULL, NULL, TG_ITEM_ACTION };
         }
         const char *sub = pause_menu ? "Paused"
             : "OK / trigger: fire. Back tap: doors. Back hold: menu.";
@@ -1634,29 +1607,7 @@ static int run_menu(int pause_menu, int have_iwad) {
         if (pause_menu) {
             if (sel == 0 && ok) return 1;
             if (sel == 1 && ok) { recenter(); continue; }
-            if (sel == 2 && dir) { set_look(g_look + dir); save_cfg(CFG_LOOK); }
-            if (sel == 3 && dir) {
-                if (step_int(&g_sens, dir, 1, 10)) {
-                    look_compose();
-                    save_cfg(CFG_SENS);
-                }
-            }
-            if (sel == 4 && dir && !g_st.failed) {
-                int want = !dg_stereo_enabled;
-                if (stereo_enable(want) == 0) {
-                    dg_stereo_enabled = want;
-                    save_cfg(CFG_STEREO);
-                }
-            }
-            if (sel == 5 && dir) {
-                if (step_int(&dg_stereo_ipd, dir, 1, 10)) save_cfg(CFG_IPD);
-            }
-            if (sel == 6 && dir) {
-                dg_stereo_swap_eyes = !dg_stereo_swap_eyes;
-                stereo_mark_margins_dirty();
-                save_cfg(CFG_SWAP);
-            }
-            if (sel == 7 && ok) return 0;
+            if (sel == 2 && ok) return 0;
         } else {
             if (sel == 0 && ok) {
                 if (!have_iwad) {
@@ -1684,26 +1635,7 @@ static int run_menu(int pause_menu, int have_iwad) {
                 if (g_skill < 1) g_skill = 5;
                 if (g_skill > 5) g_skill = 1;
             }
-            if (sel == 3 && dir) { set_look(g_look + dir); save_cfg(CFG_LOOK); }
-            if (sel == 4 && dir) {
-                if (step_int(&g_sens, dir, 1, 10)) save_cfg(CFG_SENS);
-            }
-            if (sel == 5 && dir && !g_st.failed) {
-                int want = !dg_stereo_enabled;
-                if (stereo_enable(want) == 0) {
-                    dg_stereo_enabled = want;
-                    save_cfg(CFG_STEREO);
-                }
-            }
-            if (sel == 6 && dir) {
-                if (step_int(&dg_stereo_ipd, dir, 1, 10)) save_cfg(CFG_IPD);
-            }
-            if (sel == 7 && dir) {
-                dg_stereo_swap_eyes = !dg_stereo_swap_eyes;
-                stereo_mark_margins_dirty();
-                save_cfg(CFG_SWAP);
-            }
-            if (sel == 8 && ok) return 0;
+            if (sel == 3 && ok) return 0;
         }
     }
 }
