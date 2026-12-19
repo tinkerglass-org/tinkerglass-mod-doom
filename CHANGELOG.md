@@ -6,7 +6,7 @@ Changes from 0.8.0 on. The mod id stays `maxde_doom`.
 
 ### Added
 
-- A double tap on Back jumps. A queued jump is dropped while dead, right after a teleport, during demos and when a level loads. Two presses count as a double tap by when they happened, not when they were read.
+- A double tap on Back jumps. A queued jump is dropped while dead, right after a teleport, during demos and when a level loads. Two presses count as a double tap by when they happened, not when they were read, and presses during a level's wipe do not count.
 
 ### Changed
 

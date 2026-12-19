@@ -89,6 +89,7 @@ static int g_use_down;
 static int64_t g_use_until;
 static int64_t g_back_at;
 static int64_t g_back_last_at;
+static int64_t g_jump_gate_ms;   /* Back presses before this are not part of a double tap */
 #define MENU_HOLD_MS 600
 #define BACK_DBL_MS 350
 #define USE_HOLD_MS 120
@@ -840,7 +841,9 @@ static void poll_game_keys(void) {
             if (value == 1) {
                 g_back_down = 1;
                 g_back_at = tgc_mono_ms();
-                if (g_back_last_at > 0 && g_ev_ms - g_back_last_at <= BACK_DBL_MS) {
+                if (g_ev_ms < g_jump_gate_ms) {
+                    /* happened during a level load or its wipe */
+                } else if (g_back_last_at > 0 && llabs(g_ev_ms - g_back_last_at) <= BACK_DBL_MS) {
                     dg_jump_req = 1;
                     g_back_last_at = 0;
                 } else {
@@ -1014,6 +1017,11 @@ static void blit_frame(void) {
 }
 
 void DG_Init(void) {}
+
+void DG_JumpGate(void) {
+    g_jump_gate_ms = tgc_mono_ms();
+    g_back_last_at = 0;
+}
 
 void DG_PollHeadLook(void) {
     if (look_hub()) hub_poll();
