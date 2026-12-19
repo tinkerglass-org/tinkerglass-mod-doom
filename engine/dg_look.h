@@ -14,8 +14,14 @@ extern float dg_pitch_deg;
 extern int dg_recenter;
 extern unsigned dg_yaw_base;
 extern int dg_yaw_base_valid;
+/* Set to 1 on a double tap of Back; P_MovePlayer() consumes it when on the ground. */
+extern int dg_jump_req;
 
 /* Reads the head, controller and buttons. Called every 60 Hz frame, between 35 Hz tics. */
 void DG_PollHeadLook(void);
+
+/* Forget the Back double-tap in progress, and ignore Back presses that happened before now.
+ * Called when a level loads and when its melt wipe ends, which polls no keys. */
+void DG_JumpGate(void);
 
 #endif

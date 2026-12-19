@@ -44,6 +44,7 @@ Select the repository or release ZIP in the tinkerglass app, or use `tg mod plan
 | Stick left, right | Strafe, or turn in Stick mode (see Controls below) |
 | Press the stick | Fire, for as long as you hold it |
 | Back, short press | Use: open doors, flip switches |
+| Back, double tap | Jump |
 | Back, held | Pause menu |
 
 To walk and strafe at once with the goggles stick, push it forward and then slide it sideways. Slide back to forward and the strafing stops. Let go and you stand still.
