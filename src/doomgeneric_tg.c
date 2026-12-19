@@ -182,6 +182,7 @@ static struct {
 static struct {
     int ready;
     int failed;            /* stereo_init() gave up: stay in 2D */
+    int timing_failed;     /* the 3D timing was refused; a later try may work */
     int timing_on;
     void *disp[2];
     int8_t plane[2];
@@ -263,10 +264,11 @@ static void stereo_reset_stale_3d(void) {
             p > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? "ok" : "failed");
 }
 
-static void stereo_vop_blend(int v, int enable) {
-    if (!g_st.disp[v] || !S.blending_set) return;
+/* 0 if the plane is blended as asked. */
+static int stereo_vop_blend(int v, int enable) {
+    if (!g_st.disp[v] || !S.blending_set) return 0;
     if (g_st.blend_valid[v] && g_st.blend_en[v] == enable)
-        return;
+        return 0;
     disp_blend_t b = { 0 };
     if (enable) {
         b.enable = 1;
@@ -275,10 +277,11 @@ static void stereo_vop_blend(int v, int enable) {
     }
     if (S.blending_set(g_st.disp[v], g_st.plane[v], &b) != 0) {
         tgc_log('W', LOG_TAG, "stereo: vop %d blending_set(%d) failed", v, enable);
-    } else {
-        g_st.blend_valid[v] = 1;
-        g_st.blend_en[v] = enable;
+        return -1;
     }
+    g_st.blend_valid[v] = 1;
+    g_st.blend_en[v] = enable;
+    return 0;
 }
 
 static void stereo_mark_margins_dirty(void) {
@@ -414,10 +417,10 @@ static int push_vop_slot(int v, int slot) {
 static int submit_eye_pair(int s0, int s1) {
     int r0 = push_vop_slot(0, s0);
     int r1 = push_vop_slot(1, s1);
-    if (r0 == 0) stereo_vop_blend(0, 1);
-    if (r1 == 0) stereo_vop_blend(1, 1);
-    if (r0 != 0 || r1 != 0) {
-        tgc_log('W', LOG_TAG, "stereo: eye-pair push incomplete (vop0=%d vop1=%d)", r0, r1);
+    int b0 = r0 == 0 ? stereo_vop_blend(0, 1) : 0;
+    int b1 = r1 == 0 ? stereo_vop_blend(1, 1) : 0;
+    if (r0 != 0 || r1 != 0 || b0 != 0 || b1 != 0) {
+        tgc_log('W', LOG_TAG, "stereo: eye-pair push incomplete (vop0=%d vop1=%d blend=%d,%d)", r0, r1, b0, b1);
         return -1;
     }
     return 0;
@@ -457,10 +460,12 @@ static int stereo_set_timing(int on) {
         disp_timing_t t = { STEREO_TIMING_3D, 0, 0 };
         if (S.timing_set(g_st.disp[0], &t) == 0) {
             g_st.timing_on = 1;
+            g_st.timing_failed = 0;
             tgc_log('I', LOG_TAG, "stereo 3D timing on (%d, 1280x720/eye)", STEREO_TIMING_3D);
             return 0;
         }
         stereo_vop_blend(1, 0);
+        g_st.timing_failed = 1;
         tgc_log('W', LOG_TAG, "stereo 3D timing_set(%d) failed", STEREO_TIMING_3D);
         return -1;
     } else if (!on && g_st.timing_on) {
@@ -483,24 +488,36 @@ static void stereo_fail_cleanup(void) {
     dg_stereo_enabled = 0;
 }
 
+/* Every allocation is kept in g_st as soon as it exists: duss_hal_mem_free is not used
+ * (ui.c explains why), so a failed setup keeps what it got and a later try reuses it. */
 static int alloc_vop_frames(tg_ui *ui, int v) {
     for (int i = 0; i < UI_FRAMES; i++) {
-        void *d = calloc(1, FRM_DESC_SZ);
-        if (!d || S.mem_alloc(ui->ion, (void **)((uint8_t *)d + FRM_MEM), STEREO_NV12_BYTES, 0x80, 0, 0) != 0) {
+        void *d = g_st.desc[v][i];
+        if (!d) {
+            d = calloc(1, FRM_DESC_SZ);
+            if (!d) {
+                tgc_log('W', LOG_TAG, "stereo: vop %d descriptor %d failed", v, i);
+                return -1;
+            }
+            g_st.desc[v][i] = d;
+        }
+        if (!PTR(d, FRM_MEM) &&
+            S.mem_alloc(ui->ion, (void **)((uint8_t *)d + FRM_MEM), STEREO_NV12_BYTES, 0x80, 0, 0) != 0) {
             tgc_log('W', LOG_TAG, "stereo: vop %d ION alloc %d failed", v, i);
             return -1;
         }
-        void *va = NULL;
-        S.mem_map(PTR(d, FRM_MEM), &va);
-        if (!va) {
-            tgc_log('W', LOG_TAG, "stereo: vop %d ION map %d failed", v, i);
-            return -1;
+        if (!g_st.va[v][i]) {
+            void *va = NULL;
+            S.mem_map(PTR(d, FRM_MEM), &va);
+            if (!va) {
+                tgc_log('W', LOG_TAG, "stereo: vop %d ION map %d failed", v, i);
+                return -1;
+            }
+            g_st.va[v][i] = va;
+            memset(va, 16, STEREO_LUMA);
+            memset((uint8_t *)va + STEREO_LUMA, 128, STEREO_LUMA / 2);
+            set_desc_geom(d, STEREO_W, STEREO_H, STEREO_STRIDE);
         }
-        memset(va, 16, STEREO_LUMA);
-        memset((uint8_t *)va + STEREO_LUMA, 128, STEREO_LUMA / 2);
-        set_desc_geom(d, STEREO_W, STEREO_H, STEREO_STRIDE);
-        g_st.desc[v][i] = d;
-        g_st.va[v][i] = va;
         g_st.dirty_margins[v][i] = 0;
         g_st.last_ox[v][i] = -1;
     }
@@ -771,18 +788,22 @@ static void set_look(int mode) {
     }
 }
 
-static void save_cfg(void) {
+enum { CFG_LOOK = 1, CFG_SENS = 2, CFG_STEREO = 4, CFG_IPD = 8, CFG_SWAP = 16 };
+
+/* Writes only the keys this process changed, so the app card's edits to the others stay. */
+static void save_cfg(unsigned which) {
     char sens[8], ipd[8];
-    const char *keys[] = { "look", "sensitivity", "stereo", "ipd", "swap_eyes" };
-    const char *vals[5];
+    const char *keys[5], *vals[5];
+    int n = 0;
     snprintf(sens, sizeof sens, "%d", g_sens);
     snprintf(ipd, sizeof ipd, "%d", dg_stereo_ipd);
-    vals[0] = LOOK_NAME[g_look];
-    vals[1] = sens;
-    vals[2] = dg_stereo_enabled ? "On" : "Off";
-    vals[3] = ipd;
-    vals[4] = dg_stereo_swap_eyes ? "Swapped" : "Normal";
-    int r = tgc_cfg_set(MOD_ID, 5, keys, vals, NULL, NULL, 0);
+    if (which & CFG_LOOK) { keys[n] = "look"; vals[n++] = LOOK_NAME[g_look]; }
+    if (which & CFG_SENS) { keys[n] = "sensitivity"; vals[n++] = sens; }
+    if (which & CFG_STEREO) { keys[n] = "stereo"; vals[n++] = dg_stereo_enabled ? "On" : "Off"; }
+    if (which & CFG_IPD) { keys[n] = "ipd"; vals[n++] = ipd; }
+    if (which & CFG_SWAP) { keys[n] = "swap_eyes"; vals[n++] = dg_stereo_swap_eyes ? "Swapped" : "Normal"; }
+    if (!n) return;
+    int r = tgc_cfg_set(MOD_ID, n, keys, vals, NULL, NULL, 0);
     if (r < 0) tgc_log('W', LOG_TAG, "cfg save failed (%d)", r);
 }
 
@@ -1440,11 +1461,12 @@ static int run_menu(int pause_menu, int have_iwad) {
     const int n = pause_menu ? 8 : 9;
     if (!pause_menu && tgc_mono_ms() - g_ui->opened_ms < 400) {
         draw_menu("Doom", "One moment", NULL, 0, 0);
-        while (tgc_mono_ms() - g_ui->opened_ms < 400) usleep(20000);
+        while (tgc_mono_ms() - g_ui->opened_ms < 400 && !g_quit) usleep(20000);
         int k, v;
         while (raw_event(0, &k, &v)) {}
     }
     for (;;) {
+        if (g_quit) return 0;
         snprintf(sens_txt, sizeof sens_txt, "%d", g_sens);
         snprintf(ep_txt, sizeof ep_txt, "%d", g_episode);
         snprintf(skill_txt, sizeof skill_txt, "%s", SKILL[g_skill - 1]);
@@ -1459,7 +1481,7 @@ static int run_menu(int pause_menu, int have_iwad) {
             items[1] = (tg_ui_item){ "Recenter", "Zero the view here", NULL, TG_ITEM_ACTION };
             items[2] = (tg_ui_item){ "Controls", NULL, look_txt, TG_ITEM_CHOICE };
             items[3] = (tg_ui_item){ "Sensitivity", NULL, sens_txt, TG_ITEM_SLIDER, g_sens, 1, 10 };
-            items[4] = (tg_ui_item){ "Stereo 3D", g_st.failed ? "Unavailable" : NULL, stereo_txt, TG_ITEM_CHOICE };
+            items[4] = (tg_ui_item){ "Stereo 3D", (g_st.failed || g_st.timing_failed) ? "Unavailable" : NULL, stereo_txt, TG_ITEM_CHOICE };
             items[5] = (tg_ui_item){ "Eye Separation", NULL, ipd_txt, TG_ITEM_SLIDER, dg_stereo_ipd, 1, 10 };
             items[6] = (tg_ui_item){ "Eye Order", NULL, swap_txt, TG_ITEM_CHOICE };
             items[7] = (tg_ui_item){ "Quit", NULL, NULL, TG_ITEM_ACTION };
@@ -1469,7 +1491,7 @@ static int run_menu(int pause_menu, int have_iwad) {
             items[2] = (tg_ui_item){ "Skill", NULL, skill_txt, TG_ITEM_CHOICE };
             items[3] = (tg_ui_item){ "Controls", NULL, look_txt, TG_ITEM_CHOICE };
             items[4] = (tg_ui_item){ "Sensitivity", NULL, sens_txt, TG_ITEM_SLIDER, g_sens, 1, 10 };
-            items[5] = (tg_ui_item){ "Stereo 3D", g_st.failed ? "Unavailable" : NULL, stereo_txt, TG_ITEM_CHOICE };
+            items[5] = (tg_ui_item){ "Stereo 3D", (g_st.failed || g_st.timing_failed) ? "Unavailable" : NULL, stereo_txt, TG_ITEM_CHOICE };
             items[6] = (tg_ui_item){ "Eye Separation", NULL, ipd_txt, TG_ITEM_SLIDER, dg_stereo_ipd, 1, 10 };
             items[7] = (tg_ui_item){ "Eye Order", NULL, swap_txt, TG_ITEM_CHOICE };
             items[8] = (tg_ui_item){ "Quit", NULL, NULL, TG_ITEM_ACTION };
@@ -1505,42 +1527,44 @@ static int run_menu(int pause_menu, int have_iwad) {
         if (pause_menu) {
             if (sel == 0 && ok) return 1;
             if (sel == 1 && ok) { recenter(); continue; }
-            if (sel == 2 && dir) { set_look(g_look + dir); save_cfg(); }
+            if (sel == 2 && dir) { set_look(g_look + dir); save_cfg(CFG_LOOK); }
             if (sel == 3 && dir) {
                 g_sens += dir;
                 if (g_sens < 1) g_sens = 1;
                 if (g_sens > 10) g_sens = 10;
                 look_compose();
-                save_cfg();
+                save_cfg(CFG_SENS);
             }
             if (sel == 4 && dir && !g_st.failed) {
                 int want = !dg_stereo_enabled;
                 if (stereo_enable(want) == 0) {
                     dg_stereo_enabled = want;
-                    save_cfg();
+                    save_cfg(CFG_STEREO);
                 }
             }
             if (sel == 5 && dir) {
                 dg_stereo_ipd += dir;
                 if (dg_stereo_ipd < 1) dg_stereo_ipd = 1;
                 if (dg_stereo_ipd > 10) dg_stereo_ipd = 10;
-                save_cfg();
+                save_cfg(CFG_IPD);
             }
             if (sel == 6 && dir) {
                 dg_stereo_swap_eyes = !dg_stereo_swap_eyes;
                 stereo_mark_margins_dirty();
-                save_cfg();
+                save_cfg(CFG_SWAP);
             }
             if (sel == 7 && ok) return 0;
         } else {
             if (sel == 0 && ok) {
                 if (!have_iwad) {
                     tg_ui_message(g_ui, "No IWAD", "The shareware WAD is missing. Or upload an IWAD in the app.");
-                    tg_ui_present(g_ui);
+                    int shown = present_mono();
                     answer_snap();
                     for (;;) {
                         int k, v;
+                        if (g_quit) return 0;
                         if (raw_event(200, &k, &v)) break;
+                        if (!shown) shown = present_mono();
                     }
                     continue;
                 }
@@ -1550,38 +1574,38 @@ static int run_menu(int pause_menu, int have_iwad) {
                 g_episode += dir;
                 if (g_episode < 1) g_episode = 4;
                 if (g_episode > 4) g_episode = 1;
-                save_cfg();
+                save_cfg(CFG_LOOK | CFG_SENS);
             }
             if (sel == 2 && dir) {
                 g_skill += dir;
                 if (g_skill < 1) g_skill = 5;
                 if (g_skill > 5) g_skill = 1;
-                save_cfg();
+                save_cfg(CFG_LOOK | CFG_SENS);
             }
-            if (sel == 3 && dir) { set_look(g_look + dir); save_cfg(); }
+            if (sel == 3 && dir) { set_look(g_look + dir); save_cfg(CFG_LOOK); }
             if (sel == 4 && dir) {
                 g_sens += dir;
                 if (g_sens < 1) g_sens = 1;
                 if (g_sens > 10) g_sens = 10;
-                save_cfg();
+                save_cfg(CFG_SENS);
             }
             if (sel == 5 && dir && !g_st.failed) {
                 int want = !dg_stereo_enabled;
                 if (stereo_enable(want) == 0) {
                     dg_stereo_enabled = want;
-                    save_cfg();
+                    save_cfg(CFG_STEREO);
                 }
             }
             if (sel == 6 && dir) {
                 dg_stereo_ipd += dir;
                 if (dg_stereo_ipd < 1) dg_stereo_ipd = 1;
                 if (dg_stereo_ipd > 10) dg_stereo_ipd = 10;
-                save_cfg();
+                save_cfg(CFG_IPD);
             }
             if (sel == 7 && dir) {
                 dg_stereo_swap_eyes = !dg_stereo_swap_eyes;
                 stereo_mark_margins_dirty();
-                save_cfg();
+                save_cfg(CFG_SWAP);
             }
             if (sel == 8 && ok) return 0;
         }
@@ -1793,7 +1817,7 @@ int main(void) {
         ui_close_safe();
         return 0;
     }
-    save_cfg();
+    save_cfg(CFG_LOOK | CFG_SENS);
     set_look(g_look);
     if (look_hub() && g_hub < 0) hub_open();
     {

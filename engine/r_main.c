@@ -668,6 +668,9 @@ R_SetViewSize
 /* Shift the horizon with head pitch. Positive pitch looks up, so the
  * horizon moves down the screen. Floors use yslope, which has to follow
  * centery or the ground tilts against the walls. */
+/* The head pitch both eyes of a frame use: input can be polled between the two passes. */
+static float render_pitch_deg;
+
 static void R_ApplyPitch(void)
 {
     int base = viewheight / 2;
@@ -678,7 +681,7 @@ static void R_ApplyPitch(void)
     if (limit < 1) limit = 1;
     if (dg_look_head && viewheight > 0)
     {
-        shift = (int)(dg_pitch_deg * (float)base / 45.f);
+        shift = (int)(render_pitch_deg * (float)base / 45.f);
         if (shift > limit) shift = limit;
         if (shift < -limit) shift = -limit;
     }
@@ -872,16 +875,19 @@ void R_SetupFrame (player_t* player)
 	fixed_t nx = viewx + FixedMul(half_ipd, viewsin) * dg_stereo_eye;
 	fixed_t ny = viewy - FixedMul(half_ipd, viewcos) * dg_stereo_eye;
 
-	if (!(player->cheats & CF_NOCLIP))
+	/* Noclip can leave the map, so only other players are kept inside a sector. */
+	boolean fits = (player->cheats & CF_NOCLIP) != 0;
+	if (!fits)
 	{
 	    subsector_t *sub = R_PointInSubsector(nx, ny);
-	    if (sub != NULL && sub->sector != NULL &&
+	    fits = sub != NULL && sub->sector != NULL &&
 		sub->sector->ceilingheight > viewz + (2 * FRACUNIT) &&
-		sub->sector->floorheight   < viewz - (2 * FRACUNIT))
-	    {
-		viewx = nx;
-		viewy = ny;
-	    }
+		sub->sector->floorheight   < viewz - (2 * FRACUNIT);
+	}
+	if (fits)
+	{
+	    viewx = nx;
+	    viewy = ny;
 	}
     }
 	
@@ -942,6 +948,7 @@ static void R_RenderPlayerViewSingle (player_t* player)
 
 void R_RenderPlayerView (player_t* player)
 {
+    render_pitch_deg = dg_pitch_deg;
     if (dg_stereo_enabled)
     {
 	dg_stereo_eye = -1;
