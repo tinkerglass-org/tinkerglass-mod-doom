@@ -80,7 +80,7 @@ In the menus, the stick or the Motion 3 joystick and dial select and change valu
 
 ## Stereo 3D
 
-Experimental, and off by default. **Stereo 3D** switches the goggles to their 3D display timing and draws one view per eye at 1280×720, scaled three times. **Eye Separation** sets the distance between the two cameras (4 is about 68 mm). **Eye Order** swaps the eyes if the depth looks inverted. All three are in the pause menu and on the Doom card in the tinkerglass app, and take effect at once. If the 3D output cannot be set up, the menu shows *Unavailable* and the game stays in 2D.
+Experimental, and off by default. **Stereo 3D** switches the goggles to their 3D display timing and draws one view per eye at 1280×720, scaled three times. **Eye Separation** sets the distance between the two cameras (4 is about 68 mm). **Eye Order** swaps the eyes if the depth looks inverted. All three are in the pause menu and on the Doom card in the tinkerglass app, and take effect at once (the app card's changes within half a second). If the 3D output cannot be set up, the menu shows *Unavailable* and the game stays in 2D.
 
 **Do not double-tap the goggles while Doom is open.** The double-tap opens DJI's camera view, which takes over the screen Doom draws on. The picture stays broken until you restart the goggles.
 

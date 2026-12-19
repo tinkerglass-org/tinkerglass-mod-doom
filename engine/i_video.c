@@ -51,6 +51,8 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
 #include <sys/types.h>
 
 extern int viewheight;
+extern int scaledviewwidth;
+extern int viewwindowx, viewwindowy;
 extern int DG_DrawStereoIndexed(const unsigned char *left, const unsigned char *right);
 extern int DG_DrawMonoIndexed(const unsigned char *idx);
 
@@ -384,7 +386,27 @@ void I_FinishUpdate (void)
 
     if (dg_stereo_enabled && dg_have_stereo_left)
     {
+        int y;
+
         dg_have_stereo_left = 0;
+        /* The left eye was copied before the border and status bar were drawn, and
+         * a resized view leaves old pixels there: both eyes share what is outside the view. */
+        for (y = 0; y < SCREENHEIGHT; y++)
+        {
+            unsigned char *l = dg_left_video_buf + y * SCREENWIDTH;
+            const unsigned char *r = (const unsigned char *) I_VideoBuffer + y * SCREENWIDTH;
+
+            if (y < viewwindowy || y >= viewwindowy + viewheight)
+            {
+                memcpy(l, r, SCREENWIDTH);
+            }
+            else
+            {
+                memcpy(l, r, viewwindowx);
+                memcpy(l + viewwindowx + scaledviewwidth, r + viewwindowx + scaledviewwidth,
+                       SCREENWIDTH - viewwindowx - scaledviewwidth);
+            }
+        }
         if (DG_DrawStereoIndexed(dg_left_video_buf, (const unsigned char *) I_VideoBuffer))
             return;
     }

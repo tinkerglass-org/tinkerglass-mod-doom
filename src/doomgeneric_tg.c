@@ -183,6 +183,7 @@ static struct {
     int ready;
     int failed;            /* stereo_init() gave up: stay in 2D */
     int timing_failed;     /* the 3D timing was refused; a later try may work */
+    int fails;             /* eye pairs the display refused in a row */
     int timing_on;
     void *disp[2];
     int8_t plane[2];
@@ -576,9 +577,49 @@ static void stereo_init(tg_ui *ui) {
 
 /* The VOP1 plane, its buffers and the frame callbacks are set up on the first
  * enable, so a run with Stereo 3D off never touches them. */
+static int stereo_probe(void) {
+    for (int t = 0; t < 5; t++) {
+        int s0 = acquire_vop_slot(0);
+        int s1 = acquire_vop_slot(1);
+        if (s0 >= 0 && s1 >= 0) {
+            if (submit_eye_pair(s0, s1) == 0) return 0;
+        } else {
+            if (s0 >= 0) release_vop_slot(0, s0);
+            if (s1 >= 0) release_vop_slot(1, s1);
+        }
+        usleep(20000);
+    }
+    return -1;
+}
+
+/* On counts only once both planes took a frame; if they do not, 2D stays and Unavailable shows. */
 static int stereo_enable(int on) {
     if (on && !g_st.ready && !g_st.failed) stereo_init(g_ui);
-    return stereo_set_timing(on);
+    if (stereo_set_timing(on) != 0) return -1;
+    if (on && stereo_probe() != 0) {
+        tgc_log('W', LOG_TAG, "stereo: the display took no eye pair, staying in 2D");
+        stereo_set_timing(0);
+        g_st.timing_failed = 1;
+        return -1;
+    }
+    return 0;
+}
+
+#define STEREO_FAIL_LIMIT 30
+/* Feed every pair's outcome here. A display that keeps refusing them ends 3D for this run
+ * (the saved choice stays); returns 1 once that happened. */
+static int stereo_note(int ok) {
+    if (ok) {
+        g_st.fails = 0;
+        return 0;
+    }
+    if (++g_st.fails < STEREO_FAIL_LIMIT) return 0;
+    g_st.fails = 0;
+    tgc_log('W', LOG_TAG, "stereo: the display keeps refusing frames, back to 2D");
+    dg_stereo_enabled = 0;
+    stereo_set_timing(0);
+    g_st.timing_failed = 1;
+    return 1;
 }
 
 static void stereo_close(void) {
@@ -604,6 +645,7 @@ static void ui_close_safe(void) {
 /* Returns 1 if presented, 0 if slot acquisition or eye-pair push failed. */
 static int present_mono(void) {
     if (g_st.timing_on && g_st.ready) {
+        ui_state_flush(g_ui);   /* tg_ui_present() would, and host tools read this */
         int s0 = acquire_vop_slot(0);
         int s1 = acquire_vop_slot(1);
         if (s0 >= 0 && s1 >= 0) {
@@ -611,10 +653,19 @@ static int present_mono(void) {
             memcpy(g_st.va[1][s1], g_st.va[0][s0], STEREO_NV12_BYTES);
             g_st.dirty_margins[0][s0] = 1;
             g_st.dirty_margins[1][s1] = 1;
-            return submit_eye_pair(s0, s1) == 0;
+            int ok = submit_eye_pair(s0, s1) == 0;
+            if (stereo_note(ok)) {
+                tg_ui_present(g_ui);
+                return 1;
+            }
+            return ok;
         }
         if (s0 >= 0) release_vop_slot(0, s0);
         if (s1 >= 0) release_vop_slot(1, s1);
+        if (stereo_note(0)) {
+            tg_ui_present(g_ui);
+            return 1;
+        }
         return 0;
     }
     tg_ui_present(g_ui);
@@ -791,6 +842,16 @@ static void set_look(int mode) {
 enum { CFG_LOOK = 1, CFG_SENS = 2, CFG_STEREO = 4, CFG_IPD = 8, CFG_SWAP = 16 };
 
 /* Writes only the keys this process changed, so the app card's edits to the others stay. */
+/* Moves *v by dir within lo..hi; 1 if it changed. */
+static int step_int(int *v, int dir, int lo, int hi) {
+    int n = *v + dir;
+    if (n < lo) n = lo;
+    if (n > hi) n = hi;
+    if (n == *v) return 0;
+    *v = n;
+    return 1;
+}
+
 static void save_cfg(unsigned which) {
     char sens[8], ipd[8];
     const char *keys[5], *vals[5];
@@ -805,6 +866,48 @@ static void save_cfg(unsigned which) {
     if (!n) return;
     int r = tgc_cfg_set(MOD_ID, n, keys, vals, NULL, NULL, 0);
     if (r < 0) tgc_log('W', LOG_TAG, "cfg save failed (%d)", r);
+}
+
+static int64_t g_cfg_poll_at;
+static int g_stereo_rejected = -1;   /* a stereo value the app asked for and could not be applied */
+
+/* The app card writes the options to the config file; take the stereo ones over while
+ * running. Call it between frames. 1 if something changed. */
+static int cfg_poll(void) {
+    int64_t now = tgc_mono_ms();
+    char v[32];
+    int changed = 0;
+    if (now < g_cfg_poll_at) return 0;
+    g_cfg_poll_at = now + 500;
+    if (tgc_cfg_get(MOD_ID, "swap_eyes", v, sizeof v) >= 0) {
+        int want = strcmp(v, "Swapped") == 0;
+        if (want != dg_stereo_swap_eyes) {
+            dg_stereo_swap_eyes = want;
+            stereo_mark_margins_dirty();
+            changed = 1;
+        }
+    }
+    if (tgc_cfg_get(MOD_ID, "ipd", v, sizeof v) >= 0) {
+        int n = atoi(v);
+        if (n >= 1 && n <= 10 && n != dg_stereo_ipd) {
+            dg_stereo_ipd = n;
+            changed = 1;
+        }
+    }
+    if (tgc_cfg_get(MOD_ID, "stereo", v, sizeof v) >= 0) {
+        int want = strcmp(v, "On") == 0;
+        if (want == dg_stereo_enabled) {
+            g_stereo_rejected = -1;
+        } else if (want != g_stereo_rejected) {
+            if (!g_st.failed && stereo_enable(want) == 0) {
+                dg_stereo_enabled = want;
+                changed = 1;
+            } else {
+                g_stereo_rejected = want;
+            }
+        }
+    }
+    return changed;
 }
 
 static void load_cfg(void) {
@@ -904,6 +1007,7 @@ static const char *wad_pack(const char *path) {
 static void answer_snap(void) {
     char req[TGC_PATH_MAX], buf[16] = "";
     if (!g_ui) return;
+    ui_state_poll(g_ui);
     tgc_join(req, sizeof req, TG_PATH_RUN, TG_FILE_SCREENCAP_REQ);
     if (access(req, F_OK) != 0) return;
     long n = tgc_read(req, buf, sizeof buf);
@@ -1505,7 +1609,10 @@ static int run_menu(int pause_menu, int have_iwad) {
         }
 
         int key, value;
-        if (!raw_event(80, &key, &value)) continue;
+        if (!raw_event(80, &key, &value)) {
+            if (cfg_poll()) dirty = 1;
+            continue;
+        }
         dirty = 1;
         if (key == PAD_DIAL_A) key = TG_UI_UP;           /* the dial scrolls the list */
         else if (key == PAD_DIAL_B) key = TG_UI_DOWN;
@@ -1529,11 +1636,10 @@ static int run_menu(int pause_menu, int have_iwad) {
             if (sel == 1 && ok) { recenter(); continue; }
             if (sel == 2 && dir) { set_look(g_look + dir); save_cfg(CFG_LOOK); }
             if (sel == 3 && dir) {
-                g_sens += dir;
-                if (g_sens < 1) g_sens = 1;
-                if (g_sens > 10) g_sens = 10;
-                look_compose();
-                save_cfg(CFG_SENS);
+                if (step_int(&g_sens, dir, 1, 10)) {
+                    look_compose();
+                    save_cfg(CFG_SENS);
+                }
             }
             if (sel == 4 && dir && !g_st.failed) {
                 int want = !dg_stereo_enabled;
@@ -1543,10 +1649,7 @@ static int run_menu(int pause_menu, int have_iwad) {
                 }
             }
             if (sel == 5 && dir) {
-                dg_stereo_ipd += dir;
-                if (dg_stereo_ipd < 1) dg_stereo_ipd = 1;
-                if (dg_stereo_ipd > 10) dg_stereo_ipd = 10;
-                save_cfg(CFG_IPD);
+                if (step_int(&dg_stereo_ipd, dir, 1, 10)) save_cfg(CFG_IPD);
             }
             if (sel == 6 && dir) {
                 dg_stereo_swap_eyes = !dg_stereo_swap_eyes;
@@ -1565,6 +1668,7 @@ static int run_menu(int pause_menu, int have_iwad) {
                         if (g_quit) return 0;
                         if (raw_event(200, &k, &v)) break;
                         if (!shown) shown = present_mono();
+                        answer_snap();
                     }
                     continue;
                 }
@@ -1574,20 +1678,15 @@ static int run_menu(int pause_menu, int have_iwad) {
                 g_episode += dir;
                 if (g_episode < 1) g_episode = 4;
                 if (g_episode > 4) g_episode = 1;
-                save_cfg(CFG_LOOK | CFG_SENS);
             }
             if (sel == 2 && dir) {
                 g_skill += dir;
                 if (g_skill < 1) g_skill = 5;
                 if (g_skill > 5) g_skill = 1;
-                save_cfg(CFG_LOOK | CFG_SENS);
             }
             if (sel == 3 && dir) { set_look(g_look + dir); save_cfg(CFG_LOOK); }
             if (sel == 4 && dir) {
-                g_sens += dir;
-                if (g_sens < 1) g_sens = 1;
-                if (g_sens > 10) g_sens = 10;
-                save_cfg(CFG_SENS);
+                if (step_int(&g_sens, dir, 1, 10)) save_cfg(CFG_SENS);
             }
             if (sel == 5 && dir && !g_st.failed) {
                 int want = !dg_stereo_enabled;
@@ -1597,10 +1696,7 @@ static int run_menu(int pause_menu, int have_iwad) {
                 }
             }
             if (sel == 6 && dir) {
-                dg_stereo_ipd += dir;
-                if (dg_stereo_ipd < 1) dg_stereo_ipd = 1;
-                if (dg_stereo_ipd > 10) dg_stereo_ipd = 10;
-                save_cfg(CFG_IPD);
+                if (step_int(&dg_stereo_ipd, dir, 1, 10)) save_cfg(CFG_IPD);
             }
             if (sel == 7 && dir) {
                 dg_stereo_swap_eyes = !dg_stereo_swap_eyes;
@@ -1726,16 +1822,18 @@ void DG_DrawFrame(void) {
 
 int DG_DrawMonoIndexed(const unsigned char *idx) {
     if (!g_ui || !g_st.timing_on || !g_st.ready) return 0;
+    int ok = 0;
     int s0 = acquire_vop_slot(0);
     int s1 = acquire_vop_slot(1);
     if (s0 >= 0 && s1 >= 0) {
         blit_idx_nv12_720(0, s0, idx, 0);
         blit_idx_nv12_720(1, s1, idx, 0);
-        submit_eye_pair(s0, s1);
+        ok = submit_eye_pair(s0, s1) == 0;
     } else {
         if (s0 >= 0) release_vop_slot(0, s0);
         if (s1 >= 0) release_vop_slot(1, s1);
     }
+    if (stereo_note(ok)) return 0;
     answer_snap_indexed(idx);
     return 1;
 }
@@ -1747,16 +1845,18 @@ int DG_DrawStereoIndexed(const unsigned char *left, const unsigned char *right) 
     int vop0_sign = dg_stereo_swap_eyes ? 1 : -1;
     int vop1_sign = dg_stereo_swap_eyes ? -1 : 1;
 
+    int ok = 0;
     int s0 = acquire_vop_slot(0);
     int s1 = acquire_vop_slot(1);
     if (s0 >= 0 && s1 >= 0) {
         blit_idx_nv12_720(0, s0, vop0_src, vop0_sign);
         blit_idx_nv12_720(1, s1, vop1_src, vop1_sign);
-        submit_eye_pair(s0, s1);
+        ok = submit_eye_pair(s0, s1) == 0;
     } else {
         if (s0 >= 0) release_vop_slot(0, s0);
         if (s1 >= 0) release_vop_slot(1, s1);
     }
+    if (stereo_note(ok)) return 0;
     /* Capture the left eye for stereo screencaps. */
     answer_snap_indexed(left);
     return 1;
@@ -1817,7 +1917,6 @@ int main(void) {
         ui_close_safe();
         return 0;
     }
-    save_cfg(CFG_LOOK | CFG_SENS);
     set_look(g_look);
     if (look_hub() && g_hub < 0) hub_open();
     {
@@ -1867,6 +1966,7 @@ int main(void) {
             next_frame = mono_us();
         }
         if (!g_quit) {
+            cfg_poll();
             DG_PollHeadLook();
             doomgeneric_Tick();
             next_frame += TARGET_FRAME_US;
