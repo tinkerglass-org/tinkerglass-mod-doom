@@ -1,6 +1,6 @@
 # Changelog
 
-Changes from 0.8.0 on. The mod id stays `maxde_doom`.
+Changes from 0.8.0 on. The mod id is `doom` from the next release; before it was `maxde_doom`.
 
 ## Unreleased
 
@@ -11,6 +11,8 @@ Changes from 0.8.0 on. The mod id stays `maxde_doom`.
 
 ### Changed
 
+- The mod id is `doom` instead of `maxde_doom`. Settings, an uploaded Full WAD and saved games of an install under the old id are not carried over, because they live in the old id's data directory: upload the WAD again, and copy `.savegame/` from `/data/vendor/tinkerglass/data/maxde_doom` to `/data/vendor/tinkerglass/data/doom` if you want your saves.
+- To upgrade, remove the old mod and add the new one in one step: `.\tg mod apply --bundle=<core-only zip> --remove=maxde_doom <this repository's URL>` (see docs/mods.md in tinkerglass), or remove Doom in the app and add it again. The app's update does not accept the changed id, and installing `doom` alone leaves `maxde_doom` on the goggles.
 - The view renders at 60 Hz while the game logic stays at 35 Hz, so head pitch follows the head between tics.
 - The use tap lasts 120 ms, so a 60 Hz read cannot miss it.
 - The mod no longer scans the input devices during play, which removes periodic hitches. A controller that disconnects is still looked for again; one that connects after the game started is found when the pause menu opens.

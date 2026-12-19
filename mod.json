@@ -4,7 +4,7 @@
     "zv902": "1.0.1600"
   },
   "sdk": "^1.0.0",
-  "id": "maxde_doom",
+  "id": "doom",
   "name": "Doom",
   "version": "0.9.2",
   "summary": "Doom on the goggles. Aim with your head or an RC Motion 3. Shareware episode included.",
@@ -33,7 +33,7 @@
   ],
   "build": {
     "bins": {
-      "maxde_doom": {
+      "doom": {
         "src": [
           "src/*.c",
           "engine/*.c"
@@ -77,7 +77,7 @@
     {
       "label": "Doom",
       "subtitle": "Play, with head or stick",
-      "run": "maxde_doom",
+      "run": "doom",
       "priority": 80
     }
   ],
