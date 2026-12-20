@@ -18,7 +18,7 @@ extern "C" {
 #define RC3_STICK_SPAN       660
 #define RC3_DEADZONE         120
 #define RC3_YAW_DEADZONE     80
-#define RC3_WHEEL_THRESH     180
+#define RC3_WHEEL_THRESH     450
 #define RC3_WHEEL_REARM      80
 #define RC3_WHEEL_REPEAT_MS  280
 #define RC3_LSHOULDER_DBL_MS 350
