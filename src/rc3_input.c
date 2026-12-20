@@ -9,6 +9,7 @@
 #endif
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include <sys/ptrace.h>
 #include <linux/ptrace.h>
 #endif
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/user.h>
@@ -30,12 +32,16 @@
 #define NRF_SLOT_OFFSET 0x20
 #define NRF_COPY_LEN    64
 #define MAX_TIDS        512
+#define RC3_WORKER_RT_PRIO 10
 
 #ifndef PTRACE_O_TRACESYSGOOD
 #define PTRACE_O_TRACESYSGOOD 0x00000001
 #endif
 #ifndef PTRACE_EVENT_STOP
 #define PTRACE_EVENT_STOP 128
+#endif
+#ifndef __WNOTHREAD
+#define __WNOTHREAD 0x20000000
 #endif
 
 #if defined(__aarch64__)
@@ -115,6 +121,7 @@ struct rc3_handle {
     double           prune_after_s;
     bool             auto_retry;
     atomic_bool      stop_req;
+    atomic_bool      done;
     pthread_t        thread;
     bool             started;
 
@@ -124,6 +131,14 @@ struct rc3_handle {
 };
 
 static void wake_handler(int sig) { (void)sig; }
+
+/* Mark the link as lost so consumers release held keys instead of acting on stale sticks. */
+static void publish_disconnected(rc3_handle_t *h) {
+    pthread_mutex_lock(&h->state_mtx);
+    h->latest.connected = false;
+    h->latest.attached_tids = 0;
+    pthread_mutex_unlock(&h->state_mtx);
+}
 
 #if defined(__aarch64__)
 
@@ -235,6 +250,7 @@ static ssize_t read_tracee_mem(pid_t tid, uintptr_t remote_addr, void *dst, size
     return (ssize_t)copied;
 }
 
+/* 1 = entry, 0 = exit, -1 = unsupported (kernel < 5.3 or headers lack it). */
 static int query_syscall_direction(pid_t tid) {
 #ifdef PTRACE_GET_SYSCALL_INFO
     struct ptrace_syscall_info info;
@@ -297,13 +313,26 @@ static void seed_threads(pid_t pid, rc3_tid_table_t *tbl) {
     closedir(d);
 }
 
+static void boost_worker_priority(void) {
+    /* The tracee is stalled until this thread resumes it, so keep it from being starved by render threads. */
+    struct sched_param sp;
+    memset(&sp, 0, sizeof(sp));
+    sp.sched_priority = RC3_WORKER_RT_PRIO;
+    if (pthread_setschedparam(pthread_self(), SCHED_RR, &sp) != 0) {
+        setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -10);
+    }
+}
+
 static void *rc3_worker(void *arg) {
     rc3_handle_t *h = (rc3_handle_t *)arg;
+
+    boost_worker_priority();
 
     while (!atomic_load(&h->stop_req)) {
         pid_t pid = find_pid_by_name(h->proc_name);
         int target_fd = (pid > 0) ? find_fd_for_path(pid, h->nrf_dev) : -1;
         if (pid <= 0 || target_fd < 0) {
+            publish_disconnected(h);
             if (!h->auto_retry) break;
             struct timespec slp = { .tv_sec = 0, .tv_nsec = 250 * 1000 * 1000 };
             nanosleep(&slp, NULL);
@@ -314,6 +343,7 @@ static void *rc3_worker(void *arg) {
         memset(&tids, 0, sizeof(tids));
         seed_threads(pid, &tids);
         if (count_attached(&tids) == 0) {
+            publish_disconnected(h);
             if (!h->auto_retry) break;
             struct timespec slp = { .tv_sec = 0, .tv_nsec = 250 * 1000 * 1000 };
             nanosleep(&slp, NULL);
@@ -327,8 +357,9 @@ static void *rc3_worker(void *arg) {
 
         while (!atomic_load(&h->stop_req)) {
             int status = 0;
-            /* Blocking waitpid: zero artificial latency; woken via SIGUSR1 on rc3_stop() */
-            pid_t w = waitpid(-1, &status, __WALL);
+            /* Blocking wait; woken by SIGUSR1 (rc3_stop re-sends until we exit).
+             * __WNOTHREAD: only reap this thread's own tracees, never other children of the process. */
+            pid_t w = waitpid(-1, &status, __WALL | __WNOTHREAD);
             if (w < 0) {
                 if (errno == EINTR) continue;
                 break;
@@ -354,14 +385,17 @@ static void *rc3_worker(void *arg) {
                     struct user_regs_struct regs;
                     struct iovec io = { .iov_base = &regs, .iov_len = sizeof(regs) };
                     if (ptrace(PTRACE_GETREGSET, w, (void *)NT_PRSTATUS, &io) == 0) {
-                        bool is_entry;
+                        /* Direction: PTRACE_GET_SYSCALL_INFO (5.3+), else arm64 x7 (0=entry, 1=exit), else toggle. */
+                        int dir = -1;
                         if (syscall_info_supported != 0) {
-                            int dir = query_syscall_direction(w);
-                            if (dir >= 0) { syscall_info_supported = 1; is_entry = (dir == 1); }
-                            else          { syscall_info_supported = 0; is_entry = !st->in_syscall; }
-                        } else {
-                            is_entry = !st->in_syscall;
+                            dir = query_syscall_direction(w);
+                            syscall_info_supported = (dir >= 0) ? 1 : 0;
                         }
+                        if (dir < 0) {
+                            uint64_t x7 = (uint64_t)regs.regs[7];
+                            if (x7 <= 1) dir = (x7 == 0) ? 1 : 0;
+                        }
+                        bool is_entry = (dir >= 0) ? (dir == 1) : !st->in_syscall;
 
                         if (is_entry) {
                             st->capturing = false;
@@ -384,7 +418,7 @@ static void *rc3_worker(void *arg) {
                             st->capturing = false;
                             st->in_syscall = false;
                         }
-                    } else if (syscall_info_supported == 0) {
+                    } else {
                         st->in_syscall = !st->in_syscall;
                         st->capturing = false;
                     }
@@ -436,15 +470,22 @@ static void *rc3_worker(void *arg) {
             }
         }
 
+        publish_disconnected(h);
         for (size_t i = 0; i < tids.count; i++) detach_tid(&tids.entries[i]);
         if (!h->auto_retry) break;
     }
 
+    publish_disconnected(h);
+    atomic_store(&h->done, true);
     return NULL;
 }
 
 #else
-static void *rc3_worker(void *arg) { (void)arg; return NULL; }
+static void *rc3_worker(void *arg) {
+    rc3_handle_t *h = (rc3_handle_t *)arg;
+    atomic_store(&h->done, true);
+    return NULL;
+}
 #endif
 
 rc3_handle_t *rc3_start(const rc3_config_t *cfg) {
@@ -457,6 +498,7 @@ rc3_handle_t *rc3_start(const rc3_config_t *cfg) {
     h->prune_after_s = (cfg && cfg->prune_after_s >= 0.0) ? cfg->prune_after_s : 1.0;
     h->auto_retry = cfg ? cfg->auto_retry : true;
     atomic_init(&h->stop_req, false);
+    atomic_init(&h->done, false);
     pthread_mutex_init(&h->state_mtx, NULL);
 
     /* Install non-SA_RESTART SIGUSR1 handler so rc3_stop() wakes blocking waitpid() */
@@ -489,7 +531,18 @@ void rc3_stop(rc3_handle_t *h) {
     if (!h) return;
     if (h->started) {
         atomic_store(&h->stop_req, true);
-        pthread_kill(h->thread, SIGUSR1);
+        /* A single SIGUSR1 can be lost if it lands just before waitpid() blocks; keep nudging until the worker exits. */
+        for (int i = 0; i < 400 && !atomic_load(&h->done); i++) {
+            pthread_kill(h->thread, SIGUSR1);
+            struct timespec req = { .tv_sec = 0, .tv_nsec = 5 * 1000 * 1000 };
+            nanosleep(&req, NULL);
+        }
+        if (!atomic_load(&h->done)) {
+            /* Worker is stuck; do not hang the caller or free memory it may still touch. */
+            pthread_detach(h->thread);
+            h->started = false;
+            return;
+        }
         pthread_join(h->thread, NULL);
         h->started = false;
     }
