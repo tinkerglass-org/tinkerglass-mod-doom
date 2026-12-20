@@ -7,7 +7,7 @@
   "sdk": "^1.0.0",
   "id": "riebart_stereodoom",
   "name": "StereoDoom",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "summary": "Doom on the goggles in stereoscopic 3D. Aim with your head, RC Motion 3, or FPV RC3. Shareware episode included.",
   "description": "Runs on the goggles, not on a PC. StereoDoom draws 320×200 in native stereoscopic 3D across VOP0 and VOP1 (or 2D), and DJI's interface stays hidden. Aim with your head, the Motion 3 tilt, the FPV RC3 yaw axis, or the stick. The stick (or FPV RC3 roll/pitch) walks and strafes (or turns in Stick mode). Pressing the stick, the Motion 3 trigger, or FPV RC3 right shoulder fires. A tap on Back or FPV RC3 left shoulder opens doors, double-tapping jumps, and holding Back pauses. Tune Stereo 3D, Eye Separation (IPD), and Eye Order live from the menu or web app. Knee-Deep in the Dead is included. No sound. The Full WAD field on this card takes a doom.wad you own and replaces the shareware.",
   "authors": [
