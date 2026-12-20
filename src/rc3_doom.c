@@ -11,6 +11,15 @@
 #include <string.h>
 #include <time.h>
 
+/* Valid 11-bit axis window (hardware range is 364..1684). Anything outside is a bogus frame. */
+#define RC3_AXIS_LO 300
+#define RC3_AXIS_HI 1748
+
+/* Wheel must stay past the threshold this long before a weapon switch fires. */
+#ifndef RC3_WHEEL_DWELL_MS
+#define RC3_WHEEL_DWELL_MS 40
+#endif
+
 enum {
     RC3_K_UP = 0,
     RC3_K_DOWN,
@@ -26,15 +35,28 @@ static int             g_rc3_held[RC3_K_COUNT];
 static unsigned char   g_rc3_held_code[RC3_K_COUNT];
 static int             g_rc3_wheel_dir = 0;
 static int64_t         g_rc3_wheel_at = 0;
+static int             g_rc3_wcand = 0;
+static int64_t         g_rc3_wcand_at = 0;
 static int             g_rc3_lsh_prev = 0;
 static int64_t         g_rc3_lsh_last_at = 0;
 static float           g_rc3_yaw_accum = 0.0f;
 static int64_t         g_rc3_last_step_ms = 0;
+static rc3_state_t     g_rc3_good;
+static int             g_rc3_have_good = 0;
 
 int64_t rc3_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int rc3_axis_ok(uint16_t v) {
+    return v >= RC3_AXIS_LO && v <= RC3_AXIS_HI;
+}
+
+static int rc3_axes_valid(const rc3_state_t *s) {
+    return rc3_axis_ok(s->roll) && rc3_axis_ok(s->pitch) && rc3_axis_ok(s->throttle) &&
+           rc3_axis_ok(s->yaw) && rc3_axis_ok(s->wheel);
 }
 
 static void rc3_set_key(int slot, unsigned char code, int want_down, rc3_key_cb_t emit_key) {
@@ -51,10 +73,13 @@ int rc3_open(void) {
     memset(g_rc3_held_code, 0, sizeof g_rc3_held_code);
     g_rc3_wheel_dir = 0;
     g_rc3_wheel_at = 0;
+    g_rc3_wcand = 0;
+    g_rc3_wcand_at = 0;
     g_rc3_lsh_prev = 0;
     g_rc3_lsh_last_at = 0;
     g_rc3_yaw_accum = 0.0f;
     g_rc3_last_step_ms = 0;
+    g_rc3_have_good = 0;
 
     g_rc3_handle = rc3_start(NULL);
     return g_rc3_handle ? 0 : -1;
@@ -67,7 +92,9 @@ void rc3_close(void) {
     }
     memset(g_rc3_held, 0, sizeof g_rc3_held);
     g_rc3_wheel_dir = 0;
+    g_rc3_wcand = 0;
     g_rc3_lsh_prev = 0;
+    g_rc3_have_good = 0;
 }
 
 void rc3_release_all(rc3_key_cb_t emit_key) {
@@ -78,6 +105,7 @@ void rc3_release_all(rc3_key_cb_t emit_key) {
         }
     }
     g_rc3_wheel_dir = 0;
+    g_rc3_wcand = 0;
     g_rc3_lsh_prev = 0;
 }
 
@@ -107,6 +135,20 @@ void rc3_step(
      * Gate on st.connected to hold the last received RC3 state between updates. */
     (void)rc3_poll(g_rc3_handle, &st);
     if (!st.connected) {
+        g_rc3_have_good = 0;
+        rc3_release_all(emit_key);
+        g_rc3_last_step_ms = now_ms;
+        return;
+    }
+
+    /* A zero-filled or corrupt frame can pass the 8-bit checksum and would decode as
+     * roll=pitch=wheel=0 (strafe left + back + prev weapon). Ignore it and keep the last good sample. */
+    if (rc3_axes_valid(&st)) {
+        g_rc3_good = st;
+        g_rc3_have_good = 1;
+    } else if (g_rc3_have_good) {
+        st = g_rc3_good;
+    } else {
         rc3_release_all(emit_key);
         g_rc3_last_step_ms = now_ms;
         return;
@@ -142,13 +184,19 @@ void rc3_step(
     }
     g_rc3_lsh_prev = lsh;
 
-    /* Wheel = Prev / Next weapon with hysteresis + repeat cooldown */
+    /* Wheel = Prev / Next weapon with hysteresis, dwell, and repeat cooldown */
     int wdir = 0;
     if (wheel_d > RC3_WHEEL_THRESH) wdir = 1;
     else if (wheel_d < -RC3_WHEEL_THRESH) wdir = -1;
     else if (wheel_d > -RC3_WHEEL_REARM && wheel_d < RC3_WHEEL_REARM) g_rc3_wheel_dir = 0;
 
-    if (wdir != 0 && (wdir != g_rc3_wheel_dir || (now_ms - g_rc3_wheel_at) >= RC3_WHEEL_REPEAT_MS)) {
+    if (wdir != g_rc3_wcand) {
+        g_rc3_wcand = wdir;
+        g_rc3_wcand_at = now_ms;
+    }
+    int wheel_stable = (wdir != 0) && ((now_ms - g_rc3_wcand_at) >= RC3_WHEEL_DWELL_MS);
+
+    if (wheel_stable && (wdir != g_rc3_wheel_dir || (now_ms - g_rc3_wheel_at) >= RC3_WHEEL_REPEAT_MS)) {
         unsigned char wkey = (wdir > 0) ? km->next_weapon : km->prev_weapon;
         if (emit_key) {
             emit_key(1, wkey);
