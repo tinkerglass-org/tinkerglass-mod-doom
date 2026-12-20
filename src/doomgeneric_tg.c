@@ -30,7 +30,7 @@
 
 #include "doomgeneric.h"
 #include "dg_look.h"
-#include "rc3_input.h"
+#include "rc3_doom.h"
 
 /* Doom key codes (doomkeys.h). Not that header: it redefines KEY_* from linux/input.h. */
 #define DOOM_UP 0xad
