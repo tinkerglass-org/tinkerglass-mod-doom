@@ -9,6 +9,11 @@
   "version": "0.9.2",
   "summary": "Doom on the goggles. Aim with your head or an RC Motion 3. Shareware episode included.",
   "description": "Runs on the goggles, not on a PC. Doom draws 320×200, scaled five times into the middle of the video plane (or in stereoscopic 3D across both eyes, if you turn Stereo 3D on), and DJI's interface stays hidden. Aim with your head, the Motion 3 tilt, or the stick. The stick walks and strafes (or turns in Stick mode). Pressing the stick or the Motion 3 trigger fires. A tap on Back opens doors, a double tap jumps, and holding Back pauses. Knee-Deep in the Dead is included. No sound. The Full WAD field on this card takes a doom.wad you own and replaces the shareware.",
+  "images": [
+    "docs/screenshots/game-play.png",
+    "docs/screenshots/game-menu.png",
+    "docs/screenshots/game-menu2.png"
+  ],
   "authors": [
     {
       "name": "MaxDeavy",
