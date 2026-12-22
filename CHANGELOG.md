@@ -6,7 +6,7 @@ Changes from 0.8.0 on. The mod id is `doom` from the next release; before it was
 
 ### Added
 
-- Stereo 3D (experimental, off by default). Each eye is drawn from its own camera position across VOP0 and VOP1, and the weapon converges between them. **Stereo 3D**, **Eye Separation** and **Eye Order** are options in the app. The 3D output is only set up once Stereo 3D is turned on.
+- Stereo 3D (experimental, off by default). Each eye is drawn from its own camera position across VOP0 and VOP1, and the weapon converges between them. **Stereo 3D**, **Eye Separation** and **Eye Order** are options in the app. The 3D output is only set up once Stereo 3D is turned on. DJI's AR overlay service (the Motion controller's cursor and AR home) is stopped while Doom runs, because it scrambles the 3D picture.
 - A double tap on Back jumps. A queued jump is dropped while dead, right after a teleport, during demos and when a level loads. Two presses count as a double tap by when they happened, not when they were read, and presses during a level's wipe do not count.
 
 ### Changed

@@ -82,6 +82,8 @@ In the menus, the stick or the Motion 3 joystick and dial select and change valu
 
 Experimental, and off by default. **Stereo 3D** switches the goggles to their 3D display timing and draws one view per eye at 1280×720, scaled three times. **Eye Separation** sets the distance between the two cameras (4 is about 68 mm). **Eye Order** swaps the eyes if the depth looks inverted. All three are on the Doom card in the tinkerglass app and in `core.settings`, and take effect within half a second. If the 3D output cannot be set up, the game stays in 2D.
 
+While Doom runs, DJI's AR overlay service (the Motion controller's cursor and AR home) is stopped, because it would scramble the 3D picture. It starts again when Doom ends. If Doom is killed, it stays off until the goggles restart.
+
 **Do not double-tap the goggles while Doom is open.** The double-tap opens DJI's camera view, which takes over the screen Doom draws on. The picture stays broken until you restart the goggles.
 
 ## Playing the full game
