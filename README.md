@@ -66,7 +66,7 @@ The Motion 3 joystick can hold two directions at once on a diagonal. Which physi
 
 ### Aim modes
 
-The title screen and the pause menu set **Controls**, **Sensitivity** (1–10), episode and skill. Sensitivity applies to head aim and to Motion 3 tilt.
+**Controls** and **Sensitivity** (1–10) are options on the Doom card in the tinkerglass app (and in `core.settings`); the title screen sets episode and skill. Sensitivity applies to head aim and to Motion 3 tilt.
 
 | Controls | Aim | Stick / joystick left–right |
 |---|---|---|
@@ -76,11 +76,11 @@ The title screen and the pause menu set **Controls**, **Sensitivity** (1–10), 
 
 The view can drift sideways over time. **Recenter** in the pause menu makes the direction you are facing (and the Motion 3 aim, if used) the new straight ahead.
 
-In the menus, the stick or the Motion 3 joystick and dial select and change values. Pressing the stick or the trigger confirms. Back goes back. The pause menu has Continue, Recenter, Controls, Sensitivity, Stereo 3D, Eye Separation, Eye Order and Quit.
+In the menus, the stick or the Motion 3 joystick and dial select and change values. Pressing the stick or the trigger confirms. Back goes back. The pause menu has Continue, Recenter and Quit.
 
 ## Stereo 3D
 
-Experimental, and off by default. **Stereo 3D** switches the goggles to their 3D display timing and draws one view per eye at 1280×720, scaled three times. **Eye Separation** sets the distance between the two cameras (4 is about 68 mm). **Eye Order** swaps the eyes if the depth looks inverted. All three are in the pause menu and on the Doom card in the tinkerglass app, and take effect at once (the app card's changes within half a second). If the 3D output cannot be set up, the menu shows *Unavailable* and the game stays in 2D.
+Experimental, and off by default. **Stereo 3D** switches the goggles to their 3D display timing and draws one view per eye at 1280×720, scaled three times. **Eye Separation** sets the distance between the two cameras (4 is about 68 mm). **Eye Order** swaps the eyes if the depth looks inverted. All three are on the Doom card in the tinkerglass app and in `core.settings`, and take effect within half a second. If the 3D output cannot be set up, the game stays in 2D.
 
 **Do not double-tap the goggles while Doom is open.** The double-tap opens DJI's camera view, which takes over the screen Doom draws on. The picture stays broken until you restart the goggles.
 

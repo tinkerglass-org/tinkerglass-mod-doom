@@ -6,11 +6,12 @@ Changes from 0.8.0 on. The mod id is `doom` from the next release; before it was
 
 ### Added
 
-- Stereo 3D (experimental, off by default). Each eye is drawn from its own camera position across VOP0 and VOP1, and the weapon converges between them. **Stereo 3D**, **Eye Separation** and **Eye Order** are options in the pause menu and the app. The 3D output is only set up once Stereo 3D is turned on.
+- Stereo 3D (experimental, off by default). Each eye is drawn from its own camera position across VOP0 and VOP1, and the weapon converges between them. **Stereo 3D**, **Eye Separation** and **Eye Order** are options in the app. The 3D output is only set up once Stereo 3D is turned on.
 - A double tap on Back jumps. A queued jump is dropped while dead, right after a teleport, during demos and when a level loads. Two presses count as a double tap by when they happened, not when they were read, and presses during a level's wipe do not count.
 
 ### Changed
 
+- The menus no longer list Controls, Sensitivity, Stereo 3D, Eye Separation and Eye Order. Set them in the app or `core.settings`; a running game takes the changes over within half a second.
 - The mod id is `doom` instead of `maxde_doom`. Settings, an uploaded Full WAD and saved games of an install under the old id are not carried over, because they live in the old id's data directory: upload the WAD again, and copy `.savegame/` from `/data/vendor/tinkerglass/data/maxde_doom` to `/data/vendor/tinkerglass/data/doom` if you want your saves.
 - To upgrade, remove the old mod and add the new one in one step: `.\tg mod apply --bundle=<core-only zip> --remove=maxde_doom <this repository's URL>` (see docs/mods.md in tinkerglass), or remove Doom in the app and add it again. The app's update does not accept the changed id, and installing `doom` alone leaves `maxde_doom` on the goggles.
 - The view renders at 60 Hz while the game logic stays at 35 Hz, so head pitch follows the head between tics.
