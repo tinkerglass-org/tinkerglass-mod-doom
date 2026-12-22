@@ -3,7 +3,7 @@
 Doom for the DJI Goggles 3. The game runs on the goggles themselves, with no PC and no video stream. It is a mod for [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) and starts from the goggles' More menu as **Doom**.
 
 - You aim by turning your head, by tilting an RC Motion 3, or with the stick.
-- An RC Motion 3 can move, fire, turn and change weapons (drone not required).
+- An RC Motion 3 or DJI FPV Remote Controller 3 can move, fire and change weapons.
 - The shareware episode, Knee-Deep in the Dead, is included. If you own the full game, you can use your own WAD.
 - Stereo 3D is an option (off by default): each eye gets its own view, with adjustable eye separation.
 - There is no sound.
@@ -64,6 +64,22 @@ Works with the drone off. Tilting the controller moves the same AR cursor the DJ
 
 The Motion 3 joystick can hold two directions at once on a diagonal. Which physical button is which, and which way the dial goes for previous vs next weapon, depends on the controller; try both ways once.
 
+### DJI FPV Remote Controller 3
+
+Select **Controls → RC3** with the controller linked wirelessly to the goggles. Leave the aircraft off and unplug the controller's USB cable. **Radio connected** means Doom is receiving channel updates from the DJI interface. The wireless input module is experimental and specific to Goggles 3 firmware 01.00.1600.
+
+| Input | Action |
+|---|---|
+| Right stick up/down | Walk forward/backward |
+| Right stick left/right | Turn |
+| Left stick left/right | Strafe |
+| Gimbal dial | Previous/next weapon |
+| C1 | Open the pause menu or resume |
+| Shutter/Record | Fire or confirm a menu choice |
+| Pause/RTH | Use a door or switch |
+
+The throttle is ignored because it may not self-center. If updates stop for 350 ms, Doom releases radio movement. Start/Stop produced no distinct wireless input during testing. The experimental USB joystick mapping assigns Start/Stop to fire if the goggles expose the controller directly as a USB input device.
+
 ### Aim modes
 
 **Controls** and **Sensitivity** (1–10) are options on the Doom card in the tinkerglass app (and in `core.settings`); the title screen sets episode and skill. Sensitivity applies to head aim and to Motion 3 tilt.
@@ -73,6 +89,7 @@ The Motion 3 joystick can hold two directions at once on a diagonal. Which physi
 | Head | Your head | Strafe |
 | Motion | Tilt the Motion 3 left/right to turn (no up/down look) | Strafe |
 | Stick | — | Turn |
+| RC3 | — | Turn with the RC 3 stick |
 
 The view can drift sideways over time. **Recenter** in the pause menu makes the direction you are facing (and the Motion 3 aim, if used) the new straight ahead.
 

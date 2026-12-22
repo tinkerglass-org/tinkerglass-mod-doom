@@ -6,6 +6,7 @@ Changes from 0.8.0 on. The mod id is `doom` from the next release; before it was
 
 ### Added
 
+- Experimental **RC3** controls for the DJI FPV Remote Controller 3 on Goggles 3 firmware 01.00.1600. The right stick walks and turns, the left stick strafes, C1 toggles pause, Shutter/Record fires and the dial changes weapons.
 - Stereo 3D (experimental, off by default). Each eye is drawn from its own camera position across VOP0 and VOP1, and the weapon converges between them. **Stereo 3D**, **Eye Separation** and **Eye Order** are options in the app. The 3D output is only set up once Stereo 3D is turned on.
 - A double tap on Back jumps. A queued jump is dropped while dead, right after a teleport, during demos and when a level loads. Two presses count as a double tap by when they happened, not when they were read, and presses during a level's wipe do not count.
 

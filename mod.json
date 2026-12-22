@@ -37,6 +37,7 @@
     "head tracking"
   ],
   "build": {
+    "preload": { "src": ["rc3_ui.c"] },
     "bins": {
       "doom": {
         "src": [
@@ -94,10 +95,11 @@
       "options": [
         "Head",
         "Motion",
-        "Stick"
+        "Stick",
+        "RC3"
       ],
       "live": true,
-      "help": "Head: aim with your head, stick strafes. Motion: tilt the Motion 3 left/right to turn (experimental; no up/down look), stick strafes. Stick: left/right turns, no head aim."
+      "help": "Head: aim with your head, stick strafes. Motion: tilt the Motion 3 left/right to turn (experimental), stick strafes. Stick: left/right turns. RC3: turn with the DJI FPV Remote Controller 3 right stick (experimental)."
     },
     "sensitivity": {
       "type": "int",
