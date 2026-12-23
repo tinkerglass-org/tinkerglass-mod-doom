@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/system_properties.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -238,6 +239,29 @@ static int vop0_is_3d_timing(void) {
     }
     fclose(f);
     return is_3d;
+}
+
+/* dji_arhome draws the Motion controller's cursor and AR home on VOP0 gfx1 in 1920x1080, which
+ * scrambles the picture at 3D timing (1280x720), and core.display does not hide that plane.
+ * So the service stays stopped while Doom runs. */
+static int g_arhome_stopped;
+
+static void arhome_restore(void) {
+    if (!g_arhome_stopped) return;
+    if (__system_property_set("dji.arhome_service", "1") != 0)
+        tgc_log('W', LOG_TAG, "cannot restart dji_arhome");
+    g_arhome_stopped = 0;
+}
+
+static void arhome_stop(void) {
+    char en[PROP_VALUE_MAX];
+    if (__system_property_get("dji.arhome_service", en) <= 0 || strcmp(en, "1")) return;
+    if (__system_property_set("dji.arhome_service", "0") != 0) {
+        tgc_log('W', LOG_TAG, "cannot stop dji_arhome");
+        return;
+    }
+    g_arhome_stopped = 1;
+    atexit(arhome_restore);
 }
 
 /* Reset VOP0 to 2D timing if a previous stereo session was killed with SIGKILL. */
@@ -571,8 +595,6 @@ static void stereo_init(tg_ui *ui) {
 
     g_st.ready = 1;
     atexit(stereo_close);
-    signal(SIGINT, on_term_signal);
-    signal(SIGTERM, on_term_signal);
 }
 
 /* The VOP1 plane, its buffers and the frame callbacks are set up on the first
@@ -1831,7 +1853,10 @@ void DG_SetWindowTitle(const char *title) { (void)title; }
 int main(void) {
     char iwad[512];
     int have;
+    signal(SIGINT, on_term_signal);    /* a stop ends the game normally, and so restarts dji_arhome */
+    signal(SIGTERM, on_term_signal);
     stereo_reset_stale_3d();
+    arhome_stop();
     g_ui = tg_ui_open("doom");
     if (!g_ui) {
         tgc_log('E', "doom", "no screen");
