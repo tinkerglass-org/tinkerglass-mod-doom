@@ -2,8 +2,8 @@
 
 Doom for the DJI Goggles 3. The game runs on the goggles themselves, with no PC and no video stream. It is a mod for [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) and starts from the goggles' More menu as **Doom**.
 
-- You aim by turning your head, by tilting an RC Motion 3, or with the stick.
-- An RC Motion 3 can move, fire, turn and change weapons (drone not required).
+- You aim by turning your head, by turning an RC Motion 3, or with the stick.
+- An RC Motion 3 can move, fire, turn and change weapons (drone not required). The DJI FPV Remote Controller 3 is supported too (experimental).
 - The shareware episode, Knee-Deep in the Dead, is included. If you own the full game, you can use your own WAD.
 - Stereo 3D is an option (off by default): each eye gets its own view, with adjustable eye separation.
 - There is no sound.
@@ -52,29 +52,47 @@ To walk and strafe at once with the goggles stick, push it forward and then slid
 
 ### RC Motion 3
 
-Works with the drone off. Tilting the controller moves the same AR cursor the DJI menu uses; Doom reads that as aim. **Gesture aiming (tilt left/right) is experimental:** it works, but tracking can drift or feel uneven depending on how the cursor is centered.
+Works with the drone off. With **Motion** selected, the controller's own turning aims the view: at **Sensitivity** 5 the view turns as far as the controller does, also through full turns; other values scale that. **Motion aiming is experimental:** the view can drift, and tilting the controller a lot may turn the view a little off.
 
 | Input | What it does |
 |---|---|
-| Tilt left / right | Turn (Motion mode) |
+| Turn left / right | Turn (Motion mode) |
 | Joystick | Same as the goggles stick (walk / strafe, or turn in Stick mode) |
-| Trigger | Fire, for as long as you hold it |
-| Dial | Previous / next weapon |
-| Button | Same as Back (tap = use, hold = pause) |
+| Trigger lever or trigger button | Fire, for as long as you hold it |
+| Back button | Same as Back: tap = use, double tap = jump, hold = pause |
+| Wheel click | Recenter, see below |
+| Wheel turn | Previous / next weapon |
 
-The Motion 3 joystick can hold two directions at once on a diagonal. Which physical button is which, and which way the dial goes for previous vs next weapon, depends on the controller; try both ways once.
+The Record, Mode and red buttons do nothing in Doom. Doom reads the controller's radio frames by tracing DJI's radio process (`ptrace`); the log line `controller: no radio frames` means that failed, and then only the joystick, wheel and click work, through DJI's own input device. A controller is taken for a Motion 3 once it reports the Motion 3's stick mode and its trigger lever has been seen at rest, so hold nothing when it connects. The Motion 3 joystick can hold two directions at once on a diagonal. Which way the wheel goes for previous vs next weapon depends on the controller; try both ways once. How Doom reads the controllers, and everything found out about them, is in [RE_CONTROLLERS.md](RE_CONTROLLERS.md).
+
+### DJI FPV Remote Controller 3
+
+Experimental, and not tested on goggles yet: select **Controls → RC3** with the controller linked wirelessly to the goggles (aircraft off, USB cable unplugged). The input layout is from [PR #10](https://github.com/tinkerglass-org/tinkerglass-mod-doom/pull/10).
+
+| Input | What it does |
+|---|---|
+| Right stick up / down | Walk forward / backward |
+| Right stick left / right | Turn |
+| Left stick left / right | Strafe |
+| Gimbal dial | Previous / next weapon |
+| C1 | Open the pause menu, or resume |
+| Shutter / Record | Fire, or confirm in a menu |
+| Pause / RTH | Use a door or switch |
+
+The left stick's up and down (throttle) are ignored. If the controller sends nothing for half a second, Doom lets go of every control.
 
 ### Aim modes
 
-**Controls** and **Sensitivity** (1–10) are options on the Doom card in the tinkerglass app (and in `core.settings`); the title screen sets episode and skill. Sensitivity applies to head aim and to Motion 3 tilt.
+**Controls** and **Sensitivity** (1–10) are options on the Doom card in the tinkerglass app (and in `core.settings`); the title screen sets episode and skill. Sensitivity applies to head aim and to Motion 3 aim.
 
 | Controls | Aim | Stick / joystick left–right |
 |---|---|---|
 | Head | Your head | Strafe |
-| Motion | Tilt the Motion 3 left/right to turn (no up/down look) | Strafe |
+| Motion | Turn the Motion 3 left/right (no up/down look) | Strafe |
 | Stick | — | Turn |
+| RC3 | — | Turn with the right stick, strafe with the left |
 
-The view can drift sideways over time. **Recenter** in the pause menu makes the direction you are facing (and the Motion 3 aim, if used) the new straight ahead.
+The view can drift sideways over time. **Recenter** (the Motion 3's wheel click, or the pause menu) works as in VR: the view turns back to the forward direction, and where your head or the controller points at that moment becomes straight ahead. "Forward" is the direction the game faced when the aim last started from zero: at the start of a game or level, after a teleport, or when you switch the Controls option. The message **Recentered** shows on the HUD. To correct a drifted view, point the controller or your head the way you want to look straight, then recenter.
 
 In the menus, the stick or the Motion 3 joystick and dial select and change values. Pressing the stick or the trigger confirms. Back goes back. The pause menu has Continue, Recenter and Quit.
 
@@ -82,7 +100,7 @@ In the menus, the stick or the Motion 3 joystick and dial select and change valu
 
 Experimental, and off by default. **Stereo 3D** switches the goggles to their 3D display timing and draws one view per eye at 1280×720, scaled three times. **Eye Separation** sets the distance between the two cameras (4 is about 68 mm). **Eye Order** swaps the eyes if the depth looks inverted. All three are on the Doom card in the tinkerglass app and in `core.settings`, and take effect within half a second. If the 3D output cannot be set up, the game stays in 2D.
 
-While Doom runs, DJI's AR overlay service (the Motion controller's cursor and AR home) is stopped, because it would scramble the 3D picture. It starts again when Doom ends. If Doom is killed, it stays off until the goggles restart.
+While Doom runs, DJI's AR overlay service (the Motion controller's cursor and AR home) is stopped, so the DJI cursor is not shown. It starts again when Doom ends. If Doom is killed, it stays off until the goggles restart.
 
 **Do not double-tap the goggles while Doom is open.** The double-tap opens DJI's camera view, which takes over the screen Doom draws on. The picture stays broken until you restart the goggles.
 
@@ -107,4 +125,4 @@ CI packs the mod on pushes to `main` and on pull requests. A `v` tag matching `m
 
 The [original mod](https://github.com/MaxDeavy/tinkerglass-doom) is by MaxDeavy. The engine under `engine/` is [doomgeneric](https://github.com/ozkl/doomgeneric), a port of Chocolate Doom. Its files are GPL-2.0-or-later, and the license text is in `LICENSE.doomgeneric`. The program is linked with tinkerglass's `tg_ui`, which is AGPL-3.0-or-later, so the combined program follows AGPL-3.0 section 13. The engine itself stays GPL-2.0-or-later. `doom1.wad` is id Software's shareware and is not under either license.
 
-Three engine files are changed for the goggles. `g_game.c` adds continuous yaw to the direction the player faces. `r_main.c` shifts the horizon with pitch. `d_main.c` recognizes a Doom II game in a file named `doom1.wad`.
+Some engine files are changed for the goggles. `g_game.c` adds continuous yaw to the direction the player faces, and `p_telept.c` keeps that from undoing a teleport. `r_main.c` shifts the horizon with pitch. `d_main.c` recognizes a Doom II game in a file named `doom1.wad`.
