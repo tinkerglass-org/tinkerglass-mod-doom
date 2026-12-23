@@ -11,6 +11,8 @@ extern int dg_look_head;
 extern float dg_yaw_delta;
 /* Degrees, gravity-referenced. Positive pitch looks up. */
 extern float dg_pitch_deg;
+/* A message for the player's HUD line (e.g. "Recentered"); the next tic shows it and clears this. */
+extern const char *dg_message;
 /* Next tic copies the current player angle into dg_yaw_base. */
 extern int dg_recenter;
 extern unsigned dg_yaw_base;

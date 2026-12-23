@@ -89,6 +89,7 @@ int dg_look_head = 1;          /* engine: continuous yaw/pitch (any mode but Sti
 float dg_yaw_delta;
 float dg_pitch_deg;
 int dg_recenter;
+const char *dg_message;
 unsigned dg_yaw_base;
 int dg_yaw_base_valid;
 int dg_jump_req;
