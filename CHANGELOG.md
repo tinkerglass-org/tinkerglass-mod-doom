@@ -6,8 +6,19 @@ Changes from 0.8.0 on. The mod id is `doom` from the next release; before it was
 
 ### Added
 
+- Experimental **RC3** controls for the DJI FPV Remote Controller 3, based on PR #10 (which hooks DJI's UI): the right stick walks and turns, the left stick strafes, C1 pauses, Shutter/Record fires, Pause/RTH uses and the dial changes weapon. Doom reads the controller's radio frames instead (see below). Not tested on goggles yet.
+- The Motion 3 is now read from its radio frames (about 200 a second): trigger lever, Back button, joystick, wheel turns and click, and its yaw. The joystick and wheel used to come from DJI's `wheel_keys` input device, which depends on a state in DJI's UI process and was seen to stop. Doom copies the frames from DJI's radio process with `ptrace`, which is a new way of touching DJI's processes. If that is not possible, the joystick, wheel turns and the wheel click still come from `wheel_keys`, but there is no fire, no Back and no Motion aim (the Motion 3 is only recognized once its stick mode is 6 and its throttle has been seen at rest, so an RC3 in another mode is ignored with a log line).
 - Stereo 3D (experimental, off by default). Each eye is drawn from its own camera position across VOP0 and VOP1, and the weapon converges between them. **Stereo 3D**, **Eye Separation** and **Eye Order** are options in the app. The 3D output is only set up once Stereo 3D is turned on. DJI's AR overlay service (the Motion controller's cursor and AR home) is stopped while Doom runs, because it scrambles the 3D picture.
 - A double tap on Back jumps. A queued jump is dropped while dead, right after a teleport, during demos and when a level loads. Two presses count as a double tap by when they happened, not when they were read, and presses during a level's wipe do not count.
+
+### Fixed
+
+- A Motion 3 that is switched off and on again no longer turns the view, and a quick tap on an RC3 button is no longer missed.
+- Motion aim ignores an unrecognized controller and keeps the last aim when frames stop. Changing Controls while a stick or radio input is held no longer leaves a movement key stuck. A quick Shutter tap confirms in menus and fires in play. Back keeps the time it went down when it is polled late (level wipe).
+- Recenter (pause menu, and the Motion 3's wheel click) works as in VR: the view turns back to the forward direction and where you point becomes straight ahead; it used to change nothing you could see. A **Recentered** message shows. The controller's yaw is taken from just before the click.
+- Motion aim uses the controller's own yaw instead of the AR cursor: it no longer gets more sensitive away from the centre, and full turns work. At Sensitivity 5 it is 1:1, and the dead zone is gone.
+- Head and Motion aim no longer turns too far when the game falls behind, for example in heavy scenes.
+- The view is no longer turned back to the old direction after a level load or a teleport.
 
 ### Changed
 

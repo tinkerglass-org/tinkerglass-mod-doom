@@ -33,6 +33,8 @@
 // State.
 #include "r_state.h"
 
+#include "dg_look.h"
+
 
 
 //
@@ -120,7 +122,11 @@ EV_Teleport
 		
 		// don't move for a bit
 		if (thing->player)
+		{
 		    thing->reactiontime = 18;	
+		    if (thing->player == &players[consoleplayer])
+			dg_yaw_base_valid = 0;
+		}
 
 		thing->angle = m->angle;
 		thing->momx = thing->momy = thing->momz = 0;

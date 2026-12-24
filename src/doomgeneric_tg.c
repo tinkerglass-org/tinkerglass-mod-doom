@@ -31,6 +31,7 @@
 
 #include "doomgeneric.h"
 #include "dg_look.h"
+#include "rc_raw.h"
 
 /* Doom key codes (doomkeys.h). Not that header: it redefines KEY_* from linux/input.h. */
 #define DOOM_UP 0xad
@@ -85,10 +86,11 @@ extern int key_prevweapon, key_nextweapon;   /* m_controls.c */
 #define MOD_ID "doom"
 #define LOG_TAG "doom"
 
-int dg_look_head = 1;          /* engine: continuous yaw/pitch (any mode but Stick) */
+int dg_look_head = 1;          /* engine: continuous yaw/pitch (any mode but Stick and RC3) */
 float dg_yaw_delta;
 float dg_pitch_deg;
 int dg_recenter;
+const char *dg_message;
 unsigned dg_yaw_base;
 int dg_yaw_base_valid;
 int dg_jump_req;
@@ -102,14 +104,11 @@ int dg_have_stereo_left;
 int dg_sbar_visible = 1;
 
 /* How the view is aimed. Stick L/R strafes in every mode except Stick (there it turns).
- * Motion is the controller's left/right tilt via the AR cursor on ext_touch (up/down
- * ignored). The cursor jitters when held still, so Motion uses a dead zone and a
- * low-pass on the yaw. */
-enum { LOOK_HEAD, LOOK_MOTION, LOOK_STICK, LOOK_N };
-static const char *const LOOK_NAME[LOOK_N] = { "Head", "Motion", "Stick" };
-#define MOTION_DEAD_PX 48     /* pointer noise inside this is "still" */
+ * Motion is the controller's raw yaw (rc_raw.c; up/down ignored), low-passed. RC3 is the FPV
+ * Remote Controller 3: its sticks turn and walk, there is no aim. */
+enum { LOOK_HEAD, LOOK_MOTION, LOOK_STICK, LOOK_RC3, LOOK_N };
+static const char *const LOOK_NAME[LOOK_N] = { "Head", "Motion", "Stick", "RC3" };
 #define MOTION_SMOOTH 0.12f   /* how fast filtered yaw follows the raw value */
-#define MOTION_YAW_SPAN 28.f  /* degrees at full half-screen and sens 5 */
 
 static tg_ui *g_ui;
 static volatile sig_atomic_t g_quit;
@@ -124,10 +123,11 @@ static float g_yaw_ref;
 static float g_last_yaw;
 static float g_last_pitch;
 static int g_have_sample;
-static int g_mx, g_my, g_m_have;           /* latest controller pointer */
-static int g_mx_ref, g_my_ref, g_m_ref;    /* recenter of that pointer */
+static float g_m_ref_ang;                  /* recenter of the controller's yaw */
+static int g_m_ref;
 static float g_m_yaw_filt;                 /* smoothed Motion yaw */
 static int g_m_filt;
+static int radio_motion_live;   /* Motion 3 frames come: its joystick, wheel and yaw are read from them */
 static int g_back_down;
 static int g_back_in_menu;     /* the Back that opened the pause menu is still down */
 static int g_use_down;
@@ -144,8 +144,9 @@ static unsigned char g_q_key[64];
 static unsigned char g_q_down[64];
 static int g_qh, g_qt;
 
-static unsigned char g_held_key[8];
-static int g_held[8];
+enum { RADIO_LEFT_SLOT = 8, RADIO_RIGHT_SLOT, HELD_COUNT };   /* after tg_ui's keys */
+static unsigned char g_held_key[HELD_COUNT];
+static int g_held[HELD_COUNT];
 
 static const char *SKILL[] = { "Too young to die", "Not too rough", "Hurt me plenty", "Ultra-Violence", "Nightmare" };
 
@@ -247,6 +248,7 @@ static int vop0_is_3d_timing(void) {
 static int g_arhome_stopped;
 
 static void arhome_restore(void) {
+    rc_raw_stop();                 /* detach from the radio process first */
     if (!g_arhome_stopped) return;
     if (__system_property_set("dji.arhome_service", "1") != 0)
         tgc_log('W', LOG_TAG, "cannot restart dji_arhome");
@@ -696,7 +698,8 @@ static int present_mono(void) {
 
 static int look_hub(void) { return g_look == LOOK_HEAD; }
 static int look_pad(void) { return g_look == LOOK_MOTION; }
-static int look_strafe(void) { return g_look != LOOK_STICK; }
+static int look_fixed(void) { return g_look == LOOK_STICK || g_look == LOOK_RC3; }   /* no aim */
+static int look_strafe(void) { return !look_fixed(); }
 
 static void enqueue(int down, unsigned char key) {
     int next = (g_qt + 1) % 64;
@@ -707,7 +710,7 @@ static void enqueue(int down, unsigned char key) {
 }
 
 static void release_held(void) {
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < HELD_COUNT; i++) {
         if (!g_held[i]) continue;
         enqueue(0, g_held_key[i]);
         g_held[i] = 0;
@@ -737,13 +740,11 @@ static void apply_sample(float yaw, float pitch) {
     }
 }
 
-/* Left/right tilt → yaw degrees. Dead zone, then a soft scale, then smoothing. */
-static float motion_yaw_raw(void) {
-    int dx = g_mx - g_mx_ref;
-    if (dx > -MOTION_DEAD_PX && dx < MOTION_DEAD_PX) dx = 0;
-    else if (dx > 0) dx -= MOTION_DEAD_PX;
-    else dx += MOTION_DEAD_PX;
-    return (float)dx / (float)(TG_UI_W / 2) * MOTION_YAW_SPAN * sens_scale();
+static int controller_yaw(float *deg) {
+    rc_raw_frame f;
+    if (!radio_motion_live || !rc_raw_get(&f)) return 0;
+    *deg = f.yaw_deg;
+    return 1;
 }
 
 /* Build dg_yaw_delta / dg_pitch_deg from the active look sources. */
@@ -754,27 +755,28 @@ static void look_compose(void) {
         yaw = wrap_deg(g_last_yaw - g_yaw_ref) * s;
         pitch = g_last_pitch * s;
     }
-    if (look_pad() && g_m_have) {
-        float myaw;
-        if (!g_m_ref) {
-            g_mx_ref = g_mx;
-            g_my_ref = g_my;
-            g_m_ref = 1;
-            g_m_yaw_filt = 0;
-            g_m_filt = 1;
-            dg_recenter = 1;
+    float ang;
+    if (look_pad()) {
+        if (controller_yaw(&ang)) {
+            if (!g_m_ref) {
+                g_m_ref_ang = ang;
+                g_m_ref = 1;
+                g_m_yaw_filt = 0;
+                g_m_filt = 1;
+                dg_recenter = 1;
+            }
+            float myaw = (ang - g_m_ref_ang) * sens_scale();   /* 1:1 at sensitivity 5 */
+            if (!g_m_filt) {
+                g_m_yaw_filt = myaw;
+                g_m_filt = 1;
+            } else {
+                g_m_yaw_filt += (myaw - g_m_yaw_filt) * MOTION_SMOOTH;
+            }
         }
-        myaw = motion_yaw_raw();
-        if (!g_m_filt) {
-            g_m_yaw_filt = myaw;
-            g_m_filt = 1;
-        } else {
-            g_m_yaw_filt += (myaw - g_m_yaw_filt) * MOTION_SMOOTH;
-        }
-        yaw = g_m_yaw_filt;            /* left/right only; no pitch from the controller */
+        yaw = g_m_filt ? g_m_yaw_filt : 0;   /* left/right only; kept while no Motion 3 frames come */
         pitch = 0;
     }
-    if (g_look == LOOK_STICK) {
+    if (look_fixed()) {
         yaw = 0;
         pitch = 0;
     }
@@ -825,13 +827,16 @@ static void hub_poll(void) {
     }
 }
 
+/* Makes where the head or controller points now the straight-ahead of the view, and keeps the
+ * view where it is: the facing the game has now (dg_recenter) is the forward direction. For a
+ * start, a new look mode and a level change. */
 static void recenter(void) {
     if (look_hub()) hub_poll();
     if (g_have_sample) g_yaw_ref = g_last_yaw;
     g_have_ref = g_have_sample;
-    if (g_m_have) {
-        g_mx_ref = g_mx;
-        g_my_ref = g_my;
+    float ang;
+    if (controller_yaw(&ang)) {
+        g_m_ref_ang = ang;
         g_m_ref = 1;
         g_m_yaw_filt = 0;
         g_m_filt = 1;
@@ -843,11 +848,39 @@ static void recenter(void) {
     dg_recenter = 1;
 }
 
+#define RECENTER_BEFORE_MS 200   /* pressing the wheel moves the controller: use where it was before */
+
+/* The player's recenter (wheel click, pause menu): the view turns back to the forward direction
+ * (dg_yaw_base, where the game faced when the aim last started from zero) and where the head or
+ * controller points now becomes straight ahead, as in VR. */
+static void view_recenter(void) {
+    float was = dg_yaw_delta;
+    if (look_hub()) hub_poll();
+    if (g_have_sample) g_yaw_ref = g_last_yaw;
+    g_have_ref = g_have_sample;
+    float ang;
+    int have = (radio_motion_live && rc_raw_yaw_ago(RECENTER_BEFORE_MS, &ang)) || controller_yaw(&ang);
+    if (have) {
+        g_m_ref_ang = ang;
+        g_m_ref = 1;
+        g_m_yaw_filt = 0;
+        g_m_filt = 1;
+    } else {
+        g_m_ref = 0;
+        g_m_filt = 0;
+    }
+    look_compose();
+    dg_message = "Recentered";
+    tgc_log('I', LOG_TAG, "recenter: look %s, view was %.1f deg off forward, controller yaw %s%.1f", LOOK_NAME[g_look],
+            was, have ? "" : "none ", have ? ang : 0.f);
+}
+
 static void set_look(int mode) {
     if (mode < 0) mode = LOOK_N - 1;
     if (mode >= LOOK_N) mode = 0;
+    release_held();               /* the slots are rebuilt for the new mode on the next poll */
     g_look = mode;
-    dg_look_head = g_look != LOOK_STICK;
+    dg_look_head = !look_fixed();
     if (look_hub()) {
         if (hub_open() == 0) recenter();
         else look_compose();
@@ -928,7 +961,7 @@ static void load_cfg(void) {
             if (!strcmp(v, LOOK_NAME[i])) { g_look = i; break; }
         if (!strcmp(v, "Head+Motion")) g_look = LOOK_HEAD;   /* removed */
     }
-    dg_look_head = g_look != LOOK_STICK;
+    dg_look_head = !look_fixed();
     if (tgc_cfg_get(MOD_ID, "sensitivity", v, sizeof v) >= 0) {
         int n = atoi(v);
         if (n >= 1 && n <= 10) g_sens = n;
@@ -1235,6 +1268,7 @@ static int stick_event(int key, const struct input_event *ev) {
 #define PAD_DIAL_A 8          /* after tg_ui's keys: one detent of the dial */
 #define PAD_DIAL_B 9
 #define PAD_FIRE   10         /* the trigger: fire in the game, OK in menus */
+#define PAD_RECENTER 13       /* the wheel's click (11 and 12 are the radio's, below) */
 #define PAD_SCAN_MS 3000
 enum { PAD_KEYS, PAD_TOUCH, PAD_BACK, PAD_N };
 static const char *const PAD_NAME[PAD_N] = { "wheel_keys", "ext_touch", "ext_key" };
@@ -1341,11 +1375,9 @@ static void pad_event(int which, const struct input_event *ev) {
         pad_let_go(which);
         return;
     }
+    if (which == PAD_KEYS && radio_motion_live) return;   /* the same joystick, wheel and click, from the frames */
     if (which == PAD_TOUCH) {
-        if (ev->type != EV_ABS) return;
-        if (ev->code == ABS_MT_POSITION_X) { g_mx = ev->value; g_m_have = 1; return; }
-        if (ev->code == ABS_MT_POSITION_Y) { g_my = ev->value; g_m_have = 1; return; }
-        if (ev->code != ABS_MT_TRACKING_ID) return;
+        if (ev->type != EV_ABS || ev->code != ABS_MT_TRACKING_ID) return;
         int down = ev->value >= 0;
         if (down == g_pad_fire) return;
         g_pad_fire = down;
@@ -1365,7 +1397,7 @@ static void pad_event(int which, const struct input_event *ev) {
         g_pad_dir[dir] = ev->value;
         pend(dir, ev->value);
     } else if (ev->code == TG_CTRL_KEY_BUTTON_CODE) {
-        pad_back(which, ev);
+        if (ev->value == 1) pend(PAD_RECENTER, 1);   /* the wheel's click */
     } else if (ev->value == 1 && ev->code == TG_CTRL_KEY_DIAL_A_CODE) {
         pend(PAD_DIAL_A, 1);
     } else if (ev->value == 1 && ev->code == TG_CTRL_KEY_DIAL_B_CODE) {
@@ -1394,6 +1426,128 @@ static void pad_read(int which) {
     }
 }
 
+/* ---- the controller's radio frames (rc_raw.c) -------------------------------------------
+ * The Motion 3 is read from them whole: its trigger lever is the throttle channel (pulled it goes
+ * up: fire), its Back button pushes it down, the joystick is two 8-bit axes with DJI's own
+ * thresholds, and the wheel (counter-clockwise, clockwise, click) three bits of one pulse a frame
+ * each, which rc_raw.c counts. Fire and Back used to arrive as ext_touch and ext_key, which
+ * dji_arhome writes and which is stopped while Doom runs; the joystick and wheel as `wheel_keys`,
+ * which still serves as the fallback for the joystick, wheel turns and click when no radio frames
+ * come (ptrace refused, no agent), and is ignored while they do. The FPV Remote
+ * Controller 3 (look RC3) is read the same way: right stick turns and walks, left stick strafes,
+ * the dial changes weapon, C1 pauses, Shutter/Record fires and Pause/RTH uses. Frames come at
+ * about 200 a second; with none for TG_CTRL_RAW_STALE_MS everything is let go. */
+#define RADIO_USE  11
+#define RADIO_MENU 12
+static int radio_fire, radio_back;      /* held */
+static int radio_dir[8];                /* RC3 right stick directions held, by TG_UI_* */
+static int radio_x, radio_y, radio_side, radio_dial;
+static int radio_armed;                 /* a Motion 3: its stick mode is the Motion 3's and its throttle has been seen at rest */
+static int64_t radio_live_since;
+static int64_t radio_tap_until;         /* a Shutter tap is held as fire until then */
+#define FIRE_TAP_MS 100                 /* longer than a Doom tic (29 ms), so a short press is not missed */
+
+/* -1, 0 or 1 for a channel centred at 1024; it lets go at a smaller deflection than it takes. */
+static int radio_axis(int v, int held) {
+    int d = v - 1024;
+    if (d > (held > 0 ? TG_CTRL_RAW_RC3_DEFLECT_OFF : TG_CTRL_RAW_RC3_DEFLECT_ON)) return 1;
+    if (d < -(held < 0 ? TG_CTRL_RAW_RC3_DEFLECT_OFF : TG_CTRL_RAW_RC3_DEFLECT_ON)) return -1;
+    return 0;
+}
+
+/* Called from raw_event(), so a frame waits for the next poll: up to 80 ms in a menu, a game frame in play. */
+static void radio_poll(void) {
+    rc_raw_frame f;
+    int live = rc_raw_get(&f) && tgc_mono_ms() - f.ms < TG_CTRL_RAW_STALE_MS;
+    int rc3 = live && g_look == LOOK_RC3;
+    int fire = 0, x = 0, y = 0, side = 0, dial = 0;
+    uint32_t pressed = 0;
+    int ccw, cw, click;
+    rc_raw_take(&ccw, &cw, &click, &pressed);
+    if (!live) {
+        radio_armed = 0;
+        radio_live_since = 0;
+    } else if (!radio_live_since) {
+        radio_live_since = tgc_mono_ms();
+    }
+    int64_t back_ms[16];
+    int back_val[16];
+    int nback = rc_raw_take_back(back_ms, back_val, 16);
+    /* An RC3 rests its throttle at the bottom, which reads as Back held, and moves it through the
+     * middle: only a controller in the Motion 3's stick mode whose throttle was seen at rest in
+     * the middle is taken for a Motion 3. */
+    if (live && !rc3 && !radio_armed) {
+        int mode = (int)(f.buttons >> TG_CTRL_RAW_MODE_SHIFT) & 7;
+        if (mode == TG_CTRL_RAW_MOTION_MODE && abs(f.throttle - TG_CTRL_RAW_MOTION_REST) <= TG_CTRL_RAW_MOTION_REST_TOL)
+            radio_armed = 1;
+        else if (tgc_mono_ms() - radio_live_since > 2000) {
+            static int warned;
+            if (!warned)
+                tgc_log('W', LOG_TAG, "radio frames are no Motion 3's (stick mode %d, throttle %d): ignored; select RC3 for the FPV Remote Controller 3",
+                        mode, f.throttle);
+            warned = 1;
+        }
+    }
+    int motion = live && !rc3 && radio_armed;
+    if (motion && !radio_motion_live) pad_let_go(PAD_KEYS);   /* wheel_keys' releases are dropped from now on */
+    radio_motion_live = motion;
+    if (radio_motion_live) {
+        fire = f.throttle > (radio_fire ? TG_CTRL_RAW_FIRE_OFF : TG_CTRL_RAW_FIRE_ON);
+        /* DJI's thresholds, no hysteresis; y is up when positive */
+        x = f.joy_x < TG_CTRL_RAW_JOY_LOW ? -1 : f.joy_x > TG_CTRL_RAW_JOY_HIGH ? 1 : 0;
+        y = f.joy_y > TG_CTRL_RAW_JOY_HIGH ? 1 : f.joy_y < TG_CTRL_RAW_JOY_LOW ? -1 : 0;
+        for (int i = 0; i < (cw < 4 ? cw : 4); i++) pend(PAD_DIAL_A, 1);      /* clockwise: previous weapon */
+        for (int i = 0; i < (ccw < 4 ? ccw : 4); i++) pend(PAD_DIAL_B, 1);
+        if (click) pend(PAD_RECENTER, 1);
+    }
+    if (rc3) {
+        x = radio_axis(f.roll, radio_x);
+        y = radio_axis(f.pitch, radio_y);
+        side = radio_axis(f.yaw, radio_side);
+        dial = radio_axis(f.wheel, radio_dial);
+        fire = (int)(f.buttons >> TG_CTRL_RAW_RC3_SHUTTER_BIT) & 1;
+        /* a tap can be over before this poll: its rise is kept as fire for a while */
+        if (pressed & (1u << TG_CTRL_RAW_RC3_SHUTTER_BIT)) radio_tap_until = tgc_mono_ms() + FIRE_TAP_MS;
+        fire |= tgc_mono_ms() < radio_tap_until;
+    } else {
+        radio_tap_until = 0;
+        pressed = 0;
+    }
+
+    if (fire != radio_fire) {
+        radio_fire = fire;
+        g_pad_fire = fire;
+        pend(PAD_FIRE, fire);
+    }
+    /* Back keeps the time the frame carrying its transition was read: a press that begins during a
+     * level's wipe stays one, however late it is polled. */
+    for (int i = 0; radio_motion_live && i < nback; i++) {
+        radio_back = back_val[i];
+        g_pad_back[PAD_BACK] = back_val[i];
+        pend_at(TG_UI_BACK, back_val[i], back_ms[i]);
+    }
+    if (!radio_motion_live && radio_back) {
+        radio_back = 0;
+        g_pad_back[PAD_BACK] = 0;
+        if (live) pend(TG_UI_BACK, 0);
+        else g_back_down = 0;               /* forgotten, not released: a release would be a tap */
+    }
+    radio_x = x;
+    radio_y = y;
+    radio_side = side;
+    for (int i = 0; i < 4; i++) {
+        int d = STICK[i];
+        int down = d == TG_UI_LEFT ? x < 0 : d == TG_UI_RIGHT ? x > 0 : d == TG_UI_UP ? y > 0 : y < 0;
+        if (radio_dir[d] == down) continue;
+        radio_dir[d] = down;
+        pend(d, down);
+    }
+    if (dial && dial != radio_dial) pend(dial < 0 ? PAD_DIAL_A : PAD_DIAL_B, 1);
+    radio_dial = dial;
+    if (pressed & (1u << TG_CTRL_RAW_RC3_C1_BIT)) pend(RADIO_MENU, 1);
+    if (pressed & (1u << TG_CTRL_RAW_RC3_PAUSE_BIT)) pend(RADIO_USE, 1);
+}
+
 /* One decoded button event. Stick, OK and Back pass the evdev value through:
  * 1 press, 0 release, 2 repeat. In the game a short Back opens doors and a held
  * Back opens the pause menu; that split is not done here. The controller's
@@ -1403,6 +1557,7 @@ static int raw_event(int timeout_ms, int *tgkey, int *value) {
     int64_t end = tgc_mono_ms() + timeout_ms;
     if (!g_ui || g_ui->key_fd[0] < 0) return 0;
     for (;;) {
+        radio_poll();
         if (pend_pop(tgkey, value)) return 1;
         /* Scanning /dev/input/event* every few seconds hitches the 60 Hz loop, so play only
          * rescans for a controller it has lost. */
@@ -1462,7 +1617,7 @@ static int doom_for(int key) {
 }
 
 static void set_held(int slot, unsigned char doom, int down) {
-    if (slot < 0 || slot >= 8) return;
+    if (slot < 0 || slot >= HELD_COUNT) return;
     if (down) {
         if (g_held[slot] && g_held_key[slot] == doom) return;
         if (g_held[slot]) enqueue(0, g_held_key[slot]);
@@ -1500,14 +1655,29 @@ static void stick_apply(void) {
     if (g_linger && tgc_mono_ms() >= g_linger_until) g_linger = 0;
     for (int i = 0; i < 4; i++) {
         int d = STICK[i];
-        if (d == g_cur || d == g_combo || d == g_linger || g_pad_dir[d]) set_held(d, (unsigned char)doom_for(d), 1);
+        if (d == g_cur || d == g_combo || d == g_linger || g_pad_dir[d] || radio_dir[d]) set_held(d, (unsigned char)doom_for(d), 1);
         else set_held(d, 0, 0);
     }
 }
 
 static void poll_game_keys(void) {
+    if (g_pause) return;                   /* the menu wants what is queued */
     int key, value;
     while (raw_event(0, &key, &value)) {
+        if (key == RADIO_MENU) {
+            g_back_down = g_back_in_menu = 0;
+            g_pause = 1;
+            release_held();
+            return;
+        }
+        if (key == RADIO_USE) {
+            use_tap();
+            continue;
+        }
+        if (key == PAD_RECENTER) {
+            view_recenter();
+            continue;
+        }
         if (key == TG_UI_BACK) {           /* a tap uses, a hold pauses */
             if (value == 1) {
                 g_back_down = 1;
@@ -1541,6 +1711,8 @@ static void poll_game_keys(void) {
         set_held(key, doom, value == 1 || value == 2);
     }
     stick_apply();
+    set_held(RADIO_LEFT_SLOT, DOOM_STRAFE_L, radio_side < 0);
+    set_held(RADIO_RIGHT_SLOT, DOOM_STRAFE_R, radio_side > 0);
     set_held(TG_UI_OK, DOOM_FIRE, g_ok_glass || g_pad_fire);
     if (g_use_down && g_use_until && tgc_mono_ms() >= g_use_until) {
         g_use_down = 0;
@@ -1609,6 +1781,15 @@ static int run_menu(int pause_menu, int have_iwad) {
             continue;
         }
         dirty = 1;
+        if (key == RADIO_MENU) {
+            if (pause_menu) return 1;
+            continue;
+        }
+        if (key == RADIO_USE) continue;
+        if (key == PAD_RECENTER) {
+            if (pause_menu) view_recenter();
+            continue;
+        }
         if (key == PAD_DIAL_A) key = TG_UI_UP;           /* the dial scrolls the list */
         else if (key == PAD_DIAL_B) key = TG_UI_DOWN;
         else if (key == PAD_FIRE) key = TG_UI_OK;        /* the trigger confirms */
@@ -1628,7 +1809,7 @@ static int run_menu(int pause_menu, int have_iwad) {
         int ok = key == TG_UI_OK && value == 1;
         if (pause_menu) {
             if (sel == 0 && ok) return 1;
-            if (sel == 1 && ok) { recenter(); continue; }
+            if (sel == 1 && ok) { view_recenter(); continue; }
             if (sel == 2 && ok) return 0;
         } else {
             if (sel == 0 && ok) {
@@ -1865,6 +2046,7 @@ int main(void) {
     load_cfg();
     if (dg_stereo_enabled && stereo_enable(1) != 0) dg_stereo_enabled = 0;
     stick_open();
+    rc_raw_want(1);
     have = find_iwad(iwad, sizeof iwad);
     tgc_log('I', "doom", "iwad %s (%s)", iwad, have ? "ok" : "missing");
     set_look(g_look);

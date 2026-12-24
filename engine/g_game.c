@@ -544,27 +544,6 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
     else 
 	cmd->angleturn -= mousex*0x8; 
 
-    /* Head aim: the facing tracks yaw relative to the last recenter.
-     * Positive yaw (look right) decreases the angle, same as key_right.
-     * One angleturn unit is one BAM degree shifted down by 16. */
-    if (dg_look_head && gamestate == GS_LEVEL && !menuactive && !paused
-        && players[consoleplayer].mo)
-    {
-        player_t *pl = &players[consoleplayer];
-        if (dg_recenter || !dg_yaw_base_valid)
-        {
-            dg_yaw_base = pl->mo->angle;
-            dg_yaw_base_valid = 1;
-            dg_recenter = 0;
-        }
-        double bam = -(double)dg_yaw_delta * ((double)ANG45 / 45.0);
-        angle_t want = dg_yaw_base + (angle_t)(int64_t)bam;
-        int turn = (int)((int32_t)(want - pl->mo->angle) >> 16);
-        if (turn > 2500) turn = 2500;
-        if (turn < -2500) turn = -2500;
-        cmd->angleturn += (short)turn;
-    }
-
     if (mousex == 0)
     {
         // No movement in the previous frame
@@ -629,6 +608,7 @@ void G_DoLoadLevel (void)
     int             i; 
 
     dg_jump_req = 0;
+    dg_yaw_base_valid = 0;
     DG_JumpGate();
 
     // Set the sky map.
@@ -870,16 +850,46 @@ boolean G_Responder (event_t* ev)
     } 
  
     return false; 
-} 
- 
- 
- 
+}
+
+/* Head aim: the facing tracks yaw relative to the last recenter.
+ * Positive yaw (look right) decreases the angle, same as key_right.
+ * One angleturn unit is one BAM degree shifted down by 16.
+ * Only for the tic about to run: ticcmds are built several ahead, and each would add the
+ * whole difference to the angle again. */
+static void G_HeadAim(ticcmd_t *cmd)
+{
+    mobj_t *mo = players[consoleplayer].mo;
+
+    if (!dg_look_head || gamestate != GS_LEVEL || menuactive || paused || demoplayback || !mo)
+        return;
+
+    angle_t offset = (angle_t)(int64_t)(-(double)dg_yaw_delta * ((double)ANG45 / 45.0));
+    if (dg_recenter || !dg_yaw_base_valid)
+    {
+        /* a level load or teleport keeps its facing, however the head is turned */
+        dg_yaw_base = mo->angle - offset;
+        dg_yaw_base_valid = 1;
+        dg_recenter = 0;
+    }
+    int turn = (int)((int32_t)(dg_yaw_base + offset - mo->angle) >> 16);
+    if (turn > 2500) turn = 2500;
+    if (turn < -2500) turn = -2500;
+    cmd->angleturn += (short)turn;
+}
+
+
 //
 // G_Ticker
 // Make ticcmd_ts for the players.
 //
 void G_Ticker (void) 
 { 
+    if (dg_message)
+    {
+        players[consoleplayer].message = (char *)dg_message;
+        dg_message = NULL;
+    }
     int		i;
     int		buf; 
     ticcmd_t*	cmd;
@@ -939,6 +949,9 @@ void G_Ticker (void)
 	    cmd = &players[i].cmd; 
 
 	    memcpy(cmd, &netcmds[i], sizeof(ticcmd_t));
+
+	    if (i == consoleplayer)
+		G_HeadAim(cmd);
 
 	    if (demoplayback) 
 		G_ReadDemoTiccmd (cmd); 
