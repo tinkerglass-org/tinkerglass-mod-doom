@@ -17,7 +17,7 @@ Changes from 0.8.0 on. The mod id is `doom` from the next release; before it was
 - The view renders at 60 Hz while the game logic stays at 35 Hz, so head pitch follows the head between tics.
 - The use tap lasts 120 ms, so a 60 Hz read cannot miss it.
 - The mod no longer scans the input devices during play, which removes periodic hitches. A controller that disconnects is still looked for again; one that connects after the game started is found when the pause menu opens.
-- Built against tinkerglass SDK 1.7.0 or newer, Doom turns off the toolkit's own Motion 3 input, which would deliver every input twice.
+- Built against tinkerglass SDK 1.9.0 or newer, Doom turns off the toolkit's own Motion 3 input, which would deliver every input twice.
 
 ## 0.9.0 — 2026-12-11
 

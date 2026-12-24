@@ -1862,7 +1862,7 @@ int main(void) {
         tgc_log('E', "doom", "no screen");
         return 1;
     }
-#ifdef TG_MOTION_WHEEL_DEV       /* tg_ui reads the Motion 3 itself since SDK 1.7.0; Doom does that here */
+#ifdef TG_MOTION_WHEEL_DEV       /* tg_ui reads the Motion 3 itself since SDK 1.9.0; Doom does that here */
     tg_ui_motion(g_ui, 0);
 #endif
     load_cfg();
