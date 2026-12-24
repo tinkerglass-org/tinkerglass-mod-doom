@@ -736,7 +736,10 @@ void TryRunTics (void)
 
     // Decoupled rendering: if no 35 Hz game tic is due yet, return immediately
     // so D_Display() can render the next 60 Hz frame with live IMU head-look.
-    if (!singletics && !net_client_connected && PlayersInGame() && availabletics <= 0)
+    // Not before the first tic: a frame at gametic 0 spends the startup melt on
+    // a black screen.
+    if (!singletics && !net_client_connected && PlayersInGame() && availabletics <= 0
+        && gametic > 0)
     {
         return;
     }

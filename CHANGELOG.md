@@ -13,6 +13,7 @@ Changes from 0.8.0 on. The mod id is `doom` from the next release; before it was
 
 ### Fixed
 
+- The melt wipe into the first level shows again at start-up (lost in 0.10.0).
 - A Motion 3 that is switched off and on again no longer turns the view, and a quick tap on an RC3 button is no longer missed.
 - Motion aim ignores an unrecognized controller and keeps the last aim when frames stop. Changing Controls while a stick or radio input is held no longer leaves a movement key stuck. A quick Shutter tap confirms in menus and fires in play. Back keeps the time it went down when it is polled late (level wipe).
 - Recenter (pause menu, and the Motion 3's wheel click) works as in VR: the view turns back to the forward direction and where you point becomes straight ahead; it used to change nothing you could see. A **Recentered** message shows. The controller's yaw is taken from just before the click.
