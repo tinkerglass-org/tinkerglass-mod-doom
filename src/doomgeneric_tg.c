@@ -1862,6 +1862,9 @@ int main(void) {
         tgc_log('E', "doom", "no screen");
         return 1;
     }
+#ifdef TG_MOTION_WHEEL_DEV       /* tg_ui reads the Motion 3 itself since SDK 1.7.0; Doom does that here */
+    tg_ui_motion(g_ui, 0);
+#endif
     load_cfg();
     if (dg_stereo_enabled && stereo_enable(1) != 0) dg_stereo_enabled = 0;
     stick_open();
