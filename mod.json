@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/tinkerglass-org/tinkerglass/refs/heads/main/contract/mod.schema.json",
   "schema": 3,
   "platforms": {
     "zv902": "1.0.1600"
